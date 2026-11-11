@@ -17,7 +17,7 @@ for (let i = 0; i < argv.length; i++) {
   if (a === '--gold') opt.gold = nx(); else if (a === '--base') opt.base = nx().replace(/\/$/, ''); else if (a === '--tag') opt.tag = nx();
   else if (a === '--runs') opt.runs = +nx(); else if (a === '--mode') opt.mode = nx(); else if (a === '--group') opt.group = +nx();
   else if (a === '--model') opt.model = nx(); else if (a === '--engine') opt.engine = nx(); else if (a === '--limit') opt.limit = +nx();
-  else if (a === '--split') opt.split = nx(); else if (a === '--delay') opt.delay = +nx(); else if (a === '--thread') opt.thread = nx();
+  else if (a === '--split') opt.split = nx(); else if (a === '--delay') opt.delay = +nx(); else if (a === '--thread') opt.thread = nx(); else if (a === '--journal') opt.journal = nx();
   else if (a === '--api-key') opt.apiKey = nx(); else if (a === '--variants') opt.variants = nx();
   else if (a === '--keep-remark') opt.stripRemark = false; else if (a === '--rescore') opt.rescore = true; else if (a === '--force') opt.force = true;
   else if (a === '--dry-run') opt.dry = true; else if (a === '--help' || a === '-h') usage();
@@ -32,9 +32,11 @@ const OUT = path.join(__dirname, 'out', opt.tag), CACHE = path.join(__dirname, '
 // ---------- 欄目標題（和 config.php 的 SECTION_TITLE_BOOKS 一致）----------
 // 這些刊物的 AI 輸出會多一個 section_title（版面印出的欄目標題）；題名 = 欄目標題 + 連接符號 + 篇名。
 // 注意：評測抽樣的影像不是連續的頁面，所以只評「這一頁印出了欄目標題」的情況；「沒印就延用上一頁」要用連續頁面另外測。
-const SECTION_BOOKS = { '大陸匪情季報': ' - ' };
+const SECTION_BOOKS = { '大陸匪情季報': ' - ', '共匪暴政實錄': ' - ' };
+const SUBNUM_BOOKS = ['共匪暴政實錄']; // 只有括號子編號開頭的連載小題才合併欄目（同 config.php SECTION_SUBNUM_BOOKS）
+const SUBNUM_RE = /^[(（]s*[一二三四五六七八九十百零〇0-9０-９]+s*[)）]/;
 const sectionJoiner = book => { const k = Object.keys(SECTION_BOOKS).find(n => book.includes(n)); return k ? SECTION_BOOKS[k] : null; };
-const withSection = (book, arts) => { const j = sectionJoiner(book); return j == null ? arts : (arts || []).map(a => a.section_title && a.title && !String(a.title).startsWith(a.section_title) ? { ...a, title: a.section_title + j + a.title } : a); };
+const withSection = (book, arts) => { const j = sectionJoiner(book); return j == null ? arts : (arts || []).map(a => a.section_title && a.title && !String(a.title).startsWith(a.section_title) && (!SUBNUM_BOOKS.some(n => book.includes(n)) || SUBNUM_RE.test(String(a.title))) ? { ...a, title: a.section_title + j + a.title } : a); };
 
 // ---------- 讀標準答案 ----------
 const ALIASES = {
@@ -103,6 +105,7 @@ async function runOnce(run) {
     for (const ch of chunks) {
       const params = { book };
       if (isThread) params.thread = '1';
+      else if (opt.journal && new RegExp(opt.journal).test(book)) params.journal = '1'; // --journal <正規式>：套用期刊規則
       if (opt.mode === 'page') { params.mode = 'page'; params.page = ch[0].image; if (ch[0].image === first) params.first = '1'; }
       else { params.mode = 'batch'; params.pages = JSON.stringify(ch.map(g => g.image)); if (ch[0].image === first) params.first = '1'; }
       let res;

@@ -95,6 +95,7 @@ $mode = in_array($_POST['mode'] ?? '', ['toc', 'batch', 'ocr', 'pageno'], true) 
 if ($mode !== 'ocr') ensure_initial($book); // 第一次 AI 分析前，先記下這一期的最初狀態
 $thread = (($_POST['thread'] ?? '') === '1'); // 線裝書模式：頁碼以中縫（版心）為主
 $first = (($_POST['first'] ?? '') === '1');   // 這次的第一張影像是整本資料的第一頁（用來判斷封面）
+$journal = (($_POST['journal'] ?? '') === '1') && !$thread; // 資料類型＝期刊：套用館員確認的期刊編目慣例（見 eval/rules/期刊_規則候選清單.md 第十節）
 $images = list_images($book);
 
 $labels = [];
@@ -275,9 +276,26 @@ if ($thread) $pageRules .= "- 【線裝書】這一本的頁碼不是印在版�
 if ($thread) $pageRules .= "- 【線裝書的題名】title 要填「文章開頭的完整標題行」：它通常印在書葉最右側第一欄的最上方，字數較多（例如「法理學大家孟德斯鳩之學說」），要整行完整抄寫，不能只抄一部分，也不要把內文第一句併進去。版心（書葉中央的縫）上的文字（例如「孟德斯鳩學說」）只是書名或篇名的簡稱，不是這一頁的完整題名；只有在這一頁完全找不到標題行時，才可以拿版心文字當題名。若有多個標題（例如章與節），照由右到左、由上到下的順序各列一筆。\n";
 if ($first) $pageRules .= "- 【封面判斷】這一批的第 1 張影像是整本資料的第一頁，前面沒有任何一頁，所以不可能沿用前頁。若它是封面（內容主要是書名、刊名、期數、作者、出版資訊，沒有文章內容），articles 只回傳一筆：title 填「封面上的主要題名-封面」（例如「新民叢報彙編卷一-封面」），其他欄位留空，封面上的其他文字不要另外列出。若它不是封面（直接就是目錄或文章），照一般規則辨識。\n";
 
+// 期刊編目慣例（館員 2026-11-10 確認）。與上面的通用規則衝突時，以本段為準
+if ($journal && in_array($mode, ['page', 'batch'], true)) {
+  $pageRules .= "- 【期刊：專欄名稱】column_name 只填版面上實際印出的欄目名稱；版面沒印欄目名就留空字串，不要依文章內容自行歸類（例如不要自己填「軍事」「黨政」「財經」「文教」「國際」）。會填的只有四種：①廣告（填「廣告」）②版面印出的徵文題目（如「第一題 舊歡新夢覺來時」）③版面印出的連載小說系列或特輯（如「山河戀 - 昆明之輯」「中篇連載」）④版面印出的固定欄目（如「當代人物」）。單篇的連載文章或譯文的標題（如「貝隆夫人與阿根廷(下篇)」）是篇名，不是專欄，column_name 留空。目錄頁的 column_name 一律留空（本條優先於【目錄頁優先】裡「column_name 填目錄」的說法）。\n"
+    . "- 【期刊：廣告】出版社書目廣告、醫師或行號的啟事與廣告、商品廣告，一律 is_ad=true、column_name 填「廣告」。廣告的 title 照抄版面上的廣告題名（廣告上方或最醒目的標題），不需要套用特別格式，不要把整頁的書名清單或內文全部併進題名；推廣其他刊物或書籍的版面（例如另一本刊物的本期目錄預告、出版預告、徵訂啟事）也是廣告，不要因為上面印著「目錄」就當成本刊的目錄頁；本刊的目錄頁是列出本期各篇篇名與頁碼的清單。沒有明確標題的商品或行號廣告，title 寫「廣告主 主要品項」（例如「金豐五金行 鉛管鉛板焊錫」），不必抄完整廣告文案。政令宣導標語、勵志口號（例如「自力更生 雪恥圖強 知恥負責 團結奮鬥」）不是在宣傳某個產品或服務，is_ad=false、column_name 留空，要依字義判斷。\n"
+    . "- 【期刊：封面】封面頁（內容主要是刊名、期數、出版資訊）articles 只回傳一筆，其他欄位留空。title 的寫法（本條優先於其他關於封面題名的說法）：版面上有卷期就寫「封面(第○卷第○期)」（例如「封面(第三卷第六期)」，卷期數字用中文數字照版面）；沒有卷期、只有出版日期就寫「封面(中華民國○○年○月至○月)」或照版面日期寫成「封面(中華民國○○年○月)」；兩者都沒有就只寫「封面」。括號一律用半形「(」「)」。\n"
+    . "- 【期刊：目錄頁的題名】目錄頁 title 寫「目錄(日期)」，日期照版面印的寫，例如「目錄(中華民國四十九年元月至三月)」；版面沒有日期就只寫「目錄」。但若這一頁的目錄只列「單獨一篇文章」自己的章節（例如頁上印著某篇的篇名，加上「目錄」，下面是「一、前言 二、…」），它是那一篇的扉頁，不是整期目錄：title 寫那一篇的篇名（有欄目標題時依欄目規則），不要寫「目錄」。不要抄目錄裡的篇名，也不要把刊名抄進去。（本條優先於【目錄頁優先】裡 title 填目錄標題原文的說法。）\n"
+    . "- 【期刊：空白頁】整頁完全沒有文字、圖片或只有紙張污漬的空白頁，articles 回傳空陣列（系統會把它歸入上一頁的篇目，沿用上一頁的題名），不要為它編造題名。\n"
+    . "- 【期刊：章節扉頁】只印章節或欄目大標（例如「國際」「第二篇」）、沒有文章標題與內文的隔頁，articles 回傳空陣列（系統會沿用上一頁的題名），不要把大標當成篇名列出。若這一頁其實是某篇文章的第一頁（有篇名、作者或內文），仍照一般規則列出。\n"
+    . "- 【期刊：其他特殊頁面】版權頁 title 寫「版權頁」、插圖頁（整頁只有插圖或照片、沒有文章標題）title 寫「插圖頁」，column_name 留空、is_ad=false。\n"
+    . "- 【期刊：題名後的日期】像「一週匪情大事紀要」這類每期固定的欄目，若版面印有日期期間，附在題名後面並用全形括號括起來，例如「一週匪情大事紀要（八月十八日至八月廿四日）」；「至」「起…止」「廿」「卅」照版面印的寫，不要改寫。\n"
+    . "- 【期刊：逐字照錄】題名、作者一律照版面印的字照錄，不要把異體字統一成別的字形，也不要依語意把看起來像的字換成通順的字（人名、地名尤其不要猜）；字形看不清楚時仍選最像的字，並把該欄位（title 或 author）列入 uncertain。\n";
+}
+
 // 欄目標題（只對 SECTION_TITLE_BOOKS 裡的刊物）：title 只填篇名，版面印出的欄目標題另外放 section_title，由前端組合題名
 if (section_joiner($book) !== null && in_array($mode, ['page', 'batch'], true)) {
   $article['properties']['section_title'] = ['type' => 'STRING'];
+  if (section_subnum($book)) {
+    $pageRules .= "- 【連載小題的欄目標題】這份刊物的題名有兩種：①單一篇名，版面印「十二、春旱影響春耕」這樣（國字編號、篇名），title 照抄整行（含「十二、」），section_title 留空字串。②連載小題：欄目名稱底下有多篇小題，每篇的篇名前印著括號子編號，例如「(四)不祥的預兆」「（七）人口增加與糧食歉收」。這種 title 只填「(子編號)篇名」（括號用半形，例如「(四)不祥的預兆」），不要把欄目名稱加進去；欄目標題（含前面的國字編號，例如「十二、暴政點滴」「十三、鐵幕之窗」）通常只印在這個系列的第一篇上，這一頁的版面若**印有**，原文照抄填進 section_title；沒印就留空字串，**不要自己推測、也不要依內容補上**。
+";
+  } else
   $pageRules .= "- 【欄目標題】這份刊物的篇目屬於某個「欄目」（例如「一、專題研究」「二、特載」「四、大事記」「綜合提要」「國際」）。title 只填這一篇的篇名（篇名前面印的編號照抄，但不要把欄目名稱加進去）。若這一頁的版面上**印有**這一篇所屬的欄目標題（通常是頁首或篇名上方的大標，含前面的編號），原文照抄填進 section_title；版面上沒有印就留空字串，**不要自己推測、也不要依內容補上**。\n";
 }
 $edge = $thread ? max(ANALYZE_MAX_EDGE, 2400) : ANALYZE_MAX_EDGE; // 中縫的字很小，線裝書用較高解析度
@@ -304,6 +322,7 @@ if ($mode === 'ocr') {
   $schema = ['type' => 'OBJECT', 'properties' => ['printed_page' => ['type' => 'STRING'], 'note' => ['type' => 'STRING']], 'required' => ['printed_page']];
   $parts[] = ['text' => "這是一份中文期刊或公報的掃描影像（可能是直排、繁體、舊字體）。這次只需要找出「印在書上的頁碼」，不用辨識篇目。\n"
     . "- 頁碼一律轉成阿拉伯數字（二十一→21、iv→4）；直排中文數字逐字讀：「二〇」是 20、「二一」是 21、「一〇」是 10、「十二」是 12。\n"
+    . "- 整頁影像之後附有下緣（頁腳）、上緣（頁眉）、左右側邊緣的放大圖，頁碼多半就在裡面，請優先看放大圖，並用整頁影像確認位置。直排中文數字每個字各占一格、由上往下讀：「二」是一個字（兩條橫線合成一個字），「三」是一個字（三條橫線）；不要把「二」看成兩個「一」，判斷方法：同一個字的兩條橫線靠得很近；字與字之間的間隔明顯比字內橫線的間隔大。例如三條橫線排成「上面兩條靠近、下面一條隔開」是「二」加「一」＝21，不是 111；兩條靠近、再兩條靠近是「二二」＝22。先數有幾個「字」（看間隔），再讀每個字。頁碼最多三位數，讀出 111 這種全是 1 的三位數時，請回頭用間隔確認。\n"
     . "- 只填你在這張影像上真的看見的頁碼：不要用前後頁推算、不要依序編號、不要把頁眉上的期數、卷次、文號當頁碼；看不到就留空字串。\n"
     . "- note 用一句話寫出你在哪裡看到頁碼（例如「頁眉」「頁腳」「外緣」），沒有看到就寫「無」。\n"
     . ($thread ? "- 【線裝書】頁碼在書葉中央的中縫（版心）。\n" : '')];
@@ -329,13 +348,40 @@ if ($mode === 'ocr') {
       . "請對每一張影像各回傳 pages 的一筆資料，index 是該影像的編號。\n" . $pageRules . $rules];
   }
 }
+// 頁碼區域裁切放大：頁碼常是版面邊緣的小字（例如直排「二一」只有三條小橫線），整張縮小後 AI 會把「二」看成兩個「一」。
+// 從原圖（不先縮小）切出下緣、上緣兩條橫帶，放大後一併送出。回傳 [mime, bytes] 或 null（沒有 GD、影像太大等就略過）
+function load_strip($path, $x0, $x1, $y0, $y1) {
+  if (!function_exists('imagecreatefromstring')) return null;
+  $raw = file_get_contents($path);
+  $info = @getimagesizefromstring($raw);
+  if (!$info || $info[0] * $info[1] * 5 > 400 * 1024 * 1024) return null;
+  if (php_ini_bytes(ini_get('memory_limit')) > 0 && function_exists('ini_set')) @ini_set('memory_limit', '1024M');
+  $im = @imagecreatefromstring($raw);
+  if (!$im) return null;
+  $w = imagesx($im); $h = imagesy($im);
+  $sx = (int)round($w * $x0); $sw = max(1, (int)round($w * ($x1 - $x0)));
+  $sy = (int)round($h * $y0); $sh = max(1, (int)round($h * ($y1 - $y0)));
+  $k = min(3, 3200 / max($sw, $sh)); // 最多放大 3 倍，長邊不超過 3200 px
+  $dw = max(1, (int)round($sw * $k)); $dh = max(1, (int)round($sh * $k));
+  $dst = imagecreatetruecolor($dw, $dh);
+  imagecopyresampled($dst, $im, 0, 0, $sx, $sy, $dw, $dh, $sw, $sh);
+  ob_start(); imagejpeg($dst, null, 90); $out = ob_get_clean();
+  return ['image/jpeg', $out];
+}
 foreach ($labels as $k => $l) {
-  list($mime, $bytes) = load_image(img_dir($book) . DIRECTORY_SEPARATOR . $images[$l], $edge);
+  $imgPath = img_dir($book) . DIRECTORY_SEPARATOR . $images[$l];
+  list($mime, $bytes) = load_image($imgPath, $edge);
   if ($mode === 'batch') $parts[] = ['text' => '第 ' . ($k + 1) . ' 張影像：'];
   $parts[] = ['inline_data' => ['mime_type' => $mime, 'data' => base64_encode($bytes)]];
+  if ($mode === 'pageno' && !$thread) {
+    foreach ([['下緣（頁腳）', 0, 1, 0.86, 1.0], ['上緣（頁眉）', 0, 1, 0.0, 0.14], ['左側邊緣（下半部）', 0, 0.22, 0.35, 1.0], ['右側邊緣（下半部）', 0.78, 1, 0.35, 1.0]] as $sp) {
+      $s = load_strip($imgPath, $sp[1], $sp[2], $sp[3], $sp[4]);
+      if ($s) { $parts[] = ['text' => '上面整頁影像的' . $sp[0] . '放大圖：']; $parts[] = ['inline_data' => ['mime_type' => $s[0], 'data' => base64_encode($s[1])]]; }
+    }
+  }
 }
 
-$gen = ['responseMimeType' => 'application/json', 'responseSchema' => $schema, 'temperature' => 0.1, 'thinkingConfig' => ['thinkingLevel' => 'low']];
+$gen = ['responseMimeType' => 'application/json', 'responseSchema' => $schema, 'temperature' => 0.1, 'thinkingConfig' => ['thinkingLevel' => ($mode === 'pageno' ? 'high' : 'low')]];
 
 function call_model($model, $body, $key) {
   $ch = curl_init('https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent');

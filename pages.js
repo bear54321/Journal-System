@@ -238,7 +238,7 @@ async function callAnalyze(is, params) {
   if (params.engine !== 'local' && !hasKey()) { openAiDlg('請先輸入您的 Gemini API 金鑰，才能使用 AI 辨識。'); throw new Error('尚未設定 AI 金鑰'); }
   for (let tries = 1; ; tries++) {
     try {
-      const res = parse(await api('analyze.php', { book: is.id, ...(isThread(is) ? { thread: '1' } : {}), ...params }), null);
+      const res = parse(await api('analyze.php', { book: is.id, ...(isThread(is) ? { thread: '1' } : {}), ...(dataType(is) === '期刊' ? { journal: '1' } : {}), ...params }), null);
       if (!res) throw new Error('結果無法解析');
       return res;
     } catch (e) {
@@ -280,6 +280,33 @@ function fillPnoByOffset(is) {
   }
   if (n) { recSaveSoon(is); PV.junc = pnoJunctions(is); pvRender({ keepScroll: true }); toast('線裝書：已依葉次的規律補上 ' + n + ' 頁頁碼（標為「自動」，請核對）'); }
 }
+// 期刊：版面沒印頁碼的頁，館員的編目慣例是「依前後頁推算，填成括號頁碼」，例如 [43]。
+// 只由系統補，AI 仍只回報版面上真的看見的頁碼。括號頁碼不當作連續性檢查的依據（isNumPno 不接受括號）。
+// 規則：以前面最近一個數字頁碼往後數；前面沒有就以後面最近一個往前數；前後都有但推出來不一致就不填（交給人工）；推出小於 1 不填。
+// 只處理已分析過的頁、頁碼空白、或原本就是系統推算的括號頁碼（可重算）；使用者自己填的不動。
+const isBracketPno = s => /^\[\d+\]$/.test(s || '');
+function fillBracketPno(is) {
+  const P = is.pages; let n = 0;
+  const num = k => isNumPno(P[k].pno);
+  P.forEach((p, i) => {
+    const r = is.rec[p.label];
+    if (!r || num(i)) return;
+    if (p.pno && !(isBracketPno(p.pno) && r.pnoAuto)) return;
+    let a = i - 1; while (a >= 0 && !num(a)) a--;
+    let b = i + 1; while (b < P.length && !num(b)) b++;
+    const fromPrev = a >= 0 ? pnoLast(P[a].pno) + (i - a) : null;
+    const fromNext = b < P.length ? pnoFirst(P[b].pno) - (b - i) : null;
+    let v = null;
+    if (fromPrev !== null && fromNext !== null) v = fromPrev === fromNext ? fromPrev : null;
+    else v = fromPrev !== null ? fromPrev : fromNext;
+    const want = v !== null && v >= 1 ? '[' + v + ']' : '';
+    if ((p.pno || '') === want) return;
+    if (!want && !p.pno) return;
+    setPno(is, p, want); r.pnoAi = false; r.pnoAuto = !!want; r.pnoSuggest = ''; n++;
+  });
+  if (n) { recSaveSoon(is); PV.junc = pnoJunctions(is); }
+  return n;
+}
 async function runBatch(redo) {
   const is = issue();
   if (PV.batch || !is.id) return;
@@ -319,11 +346,15 @@ async function runBatch(redo) {
   if (PV.engine !== 'local' && !isThread(is) && [...b.models].some(m => /lite/i.test(m))) showNotice('⚠ 這次用的是備援模型（主模型今天的免費額度已用完），它的頁碼不準，系統沒有採用，所以頁碼是空的。額度恢復後，按「重新分析未確認的頁面」可補上頁碼。');
   if (b.error && left) toast(b.error + `（尚餘 ${left} 頁，已分析的都已保留，之後可按「繼續分析」）`);
   else toast((b.stop ? '已暫停，之後可按「繼續分析」' : left ? `完成，但有 ${left} 頁失敗，可按「繼續分析」重試` : '整期分析完成，請逐頁核對'));
-  if (!b.stop && !left && sectionJoiner(is) != null && PV.engine !== 'local') { // B：用目錄頁檢查欄目標題
+  if (!b.stop && !left && sectionJoiner(is) != null && !sectionSubnum(is) && PV.engine !== 'local') { // B：用目錄頁檢查欄目標題
     toast('正在讀取目錄頁，校正欄目標題…'); const t = await buildTocMap(is); const n = applySectionCarry(is); if (is === issue()) pvRender({ keepScroll: true });
     toast(t.pages ? `已用 ${t.pages} 個目錄頁校正欄目標題（${t.added} 筆對照，${n} 處變動）` : '沒有找到可用的目錄頁，欄目標題是依版面與前一頁判斷的，請逐頁核對');
   }
   if (!b.stop && !left) await pnoRecheck(is);
+  if (!b.stop && !left && dataType(is) === '期刊') {
+    const nb = fillBracketPno(is);
+    if (nb) { if (is === issue()) pvRender({ keepScroll: true }); toast(`期刊：版面沒印頁碼的 ${nb} 頁，已依前後頁推算並填成括號頁碼（如 [43]），請核對`); }
+  }
 }
 // 頁碼不連續（AI 填的、還沒確認）的頁：用只找頁碼的專用方式（較高解析度、逐半檢查頁眉頁腳）自動重辨一次。
 // 只用 API 分析；一次最多重辨 10 頁（每頁一次請求）；結果不同才更新，仍不連續的頁照舊標示給人工核對。
@@ -331,7 +362,9 @@ const PNO_RECHECK_MAX = 10;
 async function pnoRecheck(is) {
   if (PV.engine === 'local' || PV.rechecking) return;
   PV.junc = pnoJunctions(is);
-  const idx = is.pages.map((p, i) => i).filter(i => pnoFlagged(is, i)).slice(0, PNO_RECHECK_MAX);
+  // 可疑頁碼：AI 填的、未確認、全由 1 組成的 2～3 位數（11、111）——直排的「二」「三」常被讀成兩個、三個「一」，第一頁沒有前一頁，不連續檢查抓不到
+  const suspectOnes = i => { const q = is.pages[i], rr = is.rec[q.label]; return !!(rr && rr.pnoAi && !rr.ok && /^1{2,3}$/.test(q.pno || '')); };
+  const idx = is.pages.map((p, i) => i).filter(i => pnoFlagged(is, i) || suspectOnes(i)).slice(0, PNO_RECHECK_MAX);
   if (!idx.length) return;
   PV.rechecking = true;
   let fixed = 0, done = 0;
@@ -341,8 +374,12 @@ async function pnoRecheck(is) {
       if (!r || r.ok) continue;
       toast(`頁碼不連續，正在重新辨識頁碼（${++done}／${idx.length}）…`);
       try {
-        const res = await callAnalyze(is, { page: p.label, mode: 'pageno' });
-        const n = normalizePageNo(res.printed_page);
+        const ask = async () => normalizePageNo((await callAnalyze(is, { page: p.label, mode: 'pageno' })).printed_page) || '';
+        let n = await ask();
+        if (suspectOnes(i)) { // 這類頁碼 AI 時對時錯：問兩次，不一致再問第三次，取多數
+          const n2 = await ask();
+          if (n2 !== n) { const n3 = await ask(); n = n3 === n2 ? n2 : n3 === n ? n : (n2 || n); }
+        }
         if (n && n !== p.pno) { setPno(is, p, n); r.pnoAi = true; r.pnoAuto = false; r.pnoSuggest = ''; fixed++; }
       } catch (e) { toast('重新辨識頁碼中斷：' + e.message); break; }
     }
@@ -399,9 +436,17 @@ function pvZoom(f, cx, cy) {
   const box = $('pvViewer'); let drag = null;
   $('pvImg').addEventListener('load', pvFit);
   box.addEventListener('wheel', e => { e.preventDefault(); const r = box.getBoundingClientRect(); pvZoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
-  box.addEventListener('pointerdown', e => { if (e.target.closest('.pv-zoom')) return; drag = { x: e.clientX - pvView.x, y: e.clientY - pvView.y }; box.setPointerCapture(e.pointerId); });
+  // 左鍵拖曳＝框選文字（本機 OCR，見 quickSelect）；移動影像改用 Shift＋拖曳、空白鍵＋拖曳或滑鼠中鍵
+  const panWanted = e => e.button === 1 || e.shiftKey || QS.space;
+  box.addEventListener('pointerdown', e => {
+    if (e.target.closest('.pv-zoom') || e.target.closest('.qs-menu')) return;
+    if (e.button === 2 || QS.busy) return;
+    if (!panWanted(e) && e.button === 0 && !PV.pick && $('pvImg').naturalWidth && !QS.busy) { quickSelectStart(e, box); return; }
+    if (PV.pick) return;
+    drag = { x: e.clientX - pvView.x, y: e.clientY - pvView.y }; box.setPointerCapture(e.pointerId); box.classList.add('panning');
+  });
   box.addEventListener('pointermove', e => { if (drag) { pvView.x = e.clientX - drag.x; pvView.y = e.clientY - drag.y; pvView.moved = true; pvApplyView(); } });
-  box.addEventListener('pointerup', () => { drag = null; });
+  box.addEventListener('pointerup', () => { drag = null; box.classList.remove('panning'); });
   $('pvIn').onclick = () => pvZoom(1.25, box.clientWidth / 2, box.clientHeight / 2);
   $('pvOut').onclick = () => pvZoom(0.8, box.clientWidth / 2, box.clientHeight / 2);
   $('pvFit').onclick = pvFit;
@@ -487,9 +532,10 @@ function pnoField(i) {
   if (r && r.pnoAi && p.pno) lab.append(h('span', 'unsure-tag', 'AI 辨識，請核對'));
   if (r && r.pnoAuto && p.pno) lab.append(h('span', 'unsure-tag auto-tag', '自動接續'));
   const row = h('div', 'pno-row');
-  const inp = h('input'); inp.type = 'text'; inp.inputMode = 'text'; // 跨頁要能輸入「1-2」 inp.value = p.pno || ''; inp.placeholder = '無頁碼'; inp.dataset.k = 'pno';
+  const inp = h('input'); inp.type = 'text'; inp.inputMode = 'text'; /* 跨頁要能輸入「1-2」 */ inp.value = p.pno || ''; inp.placeholder = '無頁碼'; inp.dataset.k = 'pno';
   const commit = () => {
-    const n = normalizePageNo(inp.value);
+    const raw = inp.value.trim(), bm = /^[\[［【]\s*([0-9０-９]+)\s*[\]］】]$/.exec(raw); // 括號頁碼「[43]」：版面沒印、依前後頁推算的，要保留括號
+    const n = bm ? '[' + parseInt(bm[1].replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)), 10) + ']' : normalizePageNo(inp.value);
     if (n === null) { toast('頁碼請填數字（中文數字、羅馬數字會自動換成阿拉伯數字）'); inp.value = p.pno || ''; return; }
     if (n !== (p.pno || '')) { setPno(is, p, n); if (r) { r.pnoAi = false; r.pnoAuto = false; r.pnoSuggest = ''; recSaveSoon(is); } }
     inp.value = n; lab.querySelector('.unsure-tag')?.remove(); refreshAllPno(); pvShowImage();
@@ -664,6 +710,9 @@ function pvSubRow(i, k, m) {
    A：AI 回報「這一頁版面印出來的」欄目標題（sectionPrinted）；沒印的頁面，延用前面最近一頁的欄目。
    B：用目錄頁（目錄對照 tocMap）檢查：目錄上這一篇所屬的欄目和目前採用的不同，就以目錄為準並標示；沒有欄目就補上。
    題名被使用者改過（和 AI 的篇名、系統組合的題名都不同）就不再自動改。 */
+// 共匪暴政實錄：只有篇名以括號子編號開頭的連載小題才接欄目；不用目錄校正（目錄格式不同）
+function sectionSubnum(is) { return (window.SECTION_SUBNUM || []).some(n => is.id.includes(n)); }
+const SUBNUM_RE = /^[(（]s*[一二三四五六七八九十百零〇0-9０-９]+s*[)）]/;
 function sectionJoiner(is) { const m = window.SECTION_BOOKS || {}; const k = Object.keys(m).find(n => is.id.includes(n)); return k ? m[k] : null; }
 const secKey = s => String(s || '').normalize('NFKC').replace(/^[一二三四五六七八九十0-9]+[、．.\s]*/, '').replace(/[\s\p{P}\p{S}]+/gu, '');
 const secSim = (a, b) => { a = [...a]; b = [...b]; const m = Math.max(a.length, b.length); if (!m) return 1; let prev = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { const cur = [i]; for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; } return 1 - prev[b.length] / m; };
@@ -682,14 +731,15 @@ function applySectionCarry(is) {
     const raw = r.titleRaw, printed = String(r.sectionPrinted || '').trim();
     let section = printed, src = printed ? 'printed' : '', note = '';
     if (printed) last = printed; else if (last) { section = last; src = 'carried'; }
-    const hit = tocLookup(is, raw);
+    const subnum = sectionSubnum(is), hit = subnum ? null : tocLookup(is, raw);
     if (hit) {
       if (!section) { section = hit.section; src = 'toc'; note = '目錄上這一篇屬於「' + hit.section + '」'; }
       else if (secKey(hit.section) !== secKey(section)) { note = '目錄上這一篇屬於「' + hit.section + '」，原本是「' + section + '」'; section = hit.section; src = 'toc-fix'; }
       else note = '與目錄相符';
       last = section;
     }
-    const compose = section && !raw.startsWith(section) ? section + joiner + raw : raw;
+    const rawN = subnum ? raw.replace(/^[(（]s*(.+?)s*[)）]/, '($1)') : raw; // 子編號統一半形括號：(四)
+    const compose = section && !raw.startsWith(section) && (!subnum || SUBNUM_RE.test(raw)) ? section + joiner + rawN : (subnum && SUBNUM_RE.test(raw) ? rawN : raw);
     const unedited = r.title === raw || r.title === r.titleAuto || !r.title;
     if (unedited && r.title !== compose) { r.title = compose; changed++; }
     if (unedited) r.titleAuto = compose;
@@ -700,7 +750,7 @@ function applySectionCarry(is) {
 }
 // B：找出目錄頁（題名以「目錄」開頭），用「分析目錄」讀出欄目與篇名的對照，存起來。force＝重新分析所有目錄頁
 async function buildTocMap(is, force) {
-  if (sectionJoiner(is) == null) return { pages: 0, added: 0 };
+  if (sectionJoiner(is) == null || sectionSubnum(is)) return { pages: 0, added: 0 };
   const done = new Set(force ? [] : (is.tocMap || []).map(e => e.tocPage));
   const tocPages = is.pages.filter(p => { const r = is.rec[p.label]; return r && r.own && /^目錄/.test(r.titleRaw || r.title || '') && !done.has(p.label); }).slice(0, 15);
   const keep = (is.tocMap || []).filter(e => !force && !tocPages.some(p => p.label === e.tocPage)); let added = 0; const fresh = [];
@@ -740,7 +790,7 @@ function pvRender(opts = {}) {
   const n = is.pages.length;
   PV.sel = Math.min(PV.sel, Math.max(0, n - 1));
   PV.junc = pnoJunctions(is);
-  $('dataType').value = dataType(is); $('dataType').disabled = !is.id; $('pvToc').hidden = sectionJoiner(is) == null;
+  $('dataType').value = dataType(is); $('dataType').disabled = !is.id; $('pvToc').hidden = sectionJoiner(is) == null || sectionSubnum(is);
   const sc = suggCount(); $('pvAdoptAll').hidden = !sc; $('pvAdoptAll').textContent = '採用全部 AI 頁碼建議（' + sc + '）';
   const c = pvProgress();
   // 統計卡
@@ -937,6 +987,82 @@ $('dataType').onchange = () => {
     .then(() => { is.meta = meta; toast('資料類型：' + t + (t === '線裝書' ? '（分析時以中縫版心的頁碼為主；已分析過的頁不會重辨識）' : '')); })
     .catch(e => { toast('存檔失敗：' + e.message); pvRender(); });
 };
+
+/* ---------- 直接在影像上拖曳框選 → 掃描（本機 OCR）→ 選單 → 填入左側欄位 ----------
+   左鍵拖曳影像：框出一塊區域，Apple Intelligence 風格的流光掃描，辨識完在區域旁跳出選單（主要題名、作者、作者角色、專欄名稱），
+   點選後把辨識到的文字填進左側編輯區對應的欄位。移動影像：Shift＋拖曳、空白鍵＋拖曳或滑鼠中鍵。Esc 或點空白處關閉。 */
+const QS_FIELDS = [['title', '主要題名'], ['author', '作者'], ['role', '作者角色'], ['column', '專欄名稱'], ['pno', '頁碼']];
+// 頁碼：OCR 常連頁眉頁腳的裝飾線一起讀進來（「— 6 —」「一6一」「（6）」），先去掉兩端的橫線與空白再填
+function qsCleanPno(t) {
+  let s = String(t || '').replace(/\s+/g, '').replace(/^[-–—－―─]+|[-–—－―─]+$/g, '');
+  if (/[0-9０-９]/.test(s)) s = s.replace(/^[一·・.]+|[一·・.]+$/g, '');
+  return s;
+}
+function quickSelectClose() {
+  const q = QS.cur; if (!q) return;
+  QS.cur = null; q.sel.classList.add('out'); q.menu && q.menu.classList.add('out');
+  setTimeout(() => { q.sel.remove(); q.menu && q.menu.remove(); }, 260);
+}
+function quickSelectFill(key, text) {
+  const inp = document.querySelector('#pvRows .pv-edit input[data-k="' + key + '"]');
+  if (!inp) { toast('這一頁還沒有可填的欄位：請先按「這頁有新標題」或「手動填寫」，再框選一次'); return false; }
+  if (key === 'pno') {
+    const before = inp.value, cleaned = qsCleanPno(text); inp.value = cleaned; inp.dispatchEvent(new Event('change', { bubbles: true }));
+    if (cleaned !== before && inp.value === before) return false; // 看不懂的頁碼：commit 已跳出提示並還原，不要再說「已填入」
+  } // 頁碼欄是 change 才存檔，並自動把中文數字換成阿拉伯數字
+  else { inp.value = text; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+  inp.classList.add('ai-filled'); setTimeout(() => inp.classList.remove('ai-filled'), 1600);
+  inp.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  return true;
+}
+function quickSelectStart(e, box) {
+  quickSelectClose();
+  const br = box.getBoundingClientRect(), pos = ev => [Math.min(Math.max(ev.clientX - br.left, 0), br.width), Math.min(Math.max(ev.clientY - br.top, 0), br.height)];
+  const [x0, y0] = pos(e), sel = h('div', 'pv-sel drawing qs-sel'); box.append(sel);
+  const q = QS.cur = { sel, menu: null };
+  const place = (x1, y1) => { sel.style.left = Math.min(x0, x1) + 'px'; sel.style.top = Math.min(y0, y1) + 'px'; sel.style.width = Math.abs(x1 - x0) + 'px'; sel.style.height = Math.abs(y1 - y0) + 'px'; };
+  place(x0, y0); box.setPointerCapture(e.pointerId);
+  const move = ev => { const [x, y] = pos(ev); place(x, y); };
+  const up = async ev => {
+    box.removeEventListener('pointermove', move); box.removeEventListener('pointerup', up); box.removeEventListener('pointercancel', up);
+    const [x, y] = pos(ev), rx = Math.min(x0, x), ry = Math.min(y0, y), rw = Math.abs(x - x0), rh = Math.abs(y - y0);
+    if (rw < 10 || rh < 10) { if (QS.cur === q) quickSelectClose(); return; } // 太小視為點一下：取消
+    const b64 = cropToB64(rx, ry, rw, rh);
+    if (!b64) { quickSelectClose(); return toast('框選範圍在影像之外，請重新框選'); }
+    QS.busy = true; sel.className = 'pv-sel scan qs-sel';
+    let text = '';
+    try { text = (await ocrRegion('title', b64)).trim(); } catch (err) { toast(err.message || String(err)); }
+    QS.busy = false;
+    if (QS.cur !== q) return; // 辨識途中使用者已經框選別處或按了 Esc
+    if (!text) { sel.className = 'pv-sel qs-sel qs-empty'; toast('框選範圍內沒有辨識到文字，請重新框選'); setTimeout(() => { if (QS.cur === q) quickSelectClose(); }, 700); return; }
+    sel.className = 'pv-sel done qs-sel';
+    const menu = q.menu = h('div', 'qs-menu'); menu.onpointerdown = ev => ev.stopPropagation();
+    const head = h('div', 'qs-text', text); head.title = text;
+    const list = h('div', 'qs-list');
+    QS_FIELDS.forEach(([key, label]) => {
+      const b = h('button', 'qs-item'); b.type = 'button'; b.append(h('span', 'qs-star'), h('span', '', label));
+      b.onclick = () => { if (quickSelectFill(key, text)) { toast('已填入「' + label + '」：' + text); quickSelectClose(); } };
+      list.append(b);
+    });
+    const x2 = h('button', 'qs-close', '×'); x2.type = 'button'; x2.title = '關閉（Esc）'; x2.onclick = quickSelectClose;
+    menu.append(x2, head, list); box.append(menu);
+    // 優先放在區域右側，其次左側、下方、上方，選第一個不蓋住區域、也不超出視窗的位置；都放不下就貼齊邊緣
+    const mw = menu.offsetWidth, mh = menu.offsetHeight, clampY = v => Math.min(Math.max(6, v), br.height - mh - 6), clampX = v => Math.min(Math.max(6, v), br.width - mw - 6);
+    const cands = [[rx + rw + 10, clampY(ry + rh / 2 - mh / 2)], [rx - mw - 10, clampY(ry + rh / 2 - mh / 2)], [clampX(rx), ry + rh + 10], [clampX(rx), ry - mh - 10]];
+    const fit = c => c[0] >= 6 && c[1] >= 6 && c[0] + mw <= br.width - 6 && c[1] + mh <= br.height - 6;
+    const [mx, my] = cands.find(fit) || [clampX(rx + rw + 10), clampY(ry + rh / 2 - mh / 2)];
+    menu.style.left = mx + 'px'; menu.style.top = my + 'px';
+  };
+  box.addEventListener('pointermove', move); box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+}
+const QS = { cur: null, busy: false, space: false };
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && QS.cur && !QS.busy) quickSelectClose();
+  if (e.key === ' ' && !/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test((document.activeElement || {}).tagName || '')) { QS.space = true; $('pvViewer').classList.add('pan-ready'); }
+});
+document.addEventListener('keyup', e => { if (e.key === ' ') { QS.space = false; $('pvViewer').classList.remove('pan-ready'); } });
+$('pvViewer').addEventListener('pointerdown', e => { if (QS.cur && QS.cur.menu && !e.target.closest('.qs-menu') && !QS.busy && (e.shiftKey || QS.space || e.button === 1)) quickSelectClose(); }, true);
+$('pvViewer').title = '拖曳框選文字（本機 OCR），再選要填入的欄位；Shift＋拖曳或滑鼠中鍵移動影像';
 
 /* ---------- 框選圖片文字 → AI 辨識填入欄位（欄位左側的彩色「AI」按鈕） ---------- */
 function cancelPick() {

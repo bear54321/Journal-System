@@ -33,7 +33,8 @@ if ($action === 'list') {
 }
 
 $metaPath = $dir . DIRECTORY_SEPARATOR . '.meta.json';
-$who = (string)($_SERVER['REMOTE_USER'] ?? '') ?: 'local';
+// 建立者／更新者：本系統沒有登入機制，抓不到個別使用者，改用上傳到後台的帳號（config.local.php 的 TOC_SITE_USER），和後台記錄的建立者一致
+$who = TOC_SITE_USER !== '' ? TOC_SITE_USER : ((string)($_SERVER['REMOTE_USER'] ?? '') ?: 'local');
 
 // 附件：把選的檔案存進 toc/（不覆蓋同名檔）
 if ($action === 'attach') {
@@ -77,10 +78,12 @@ if ($action === 'savemeta') {
   foreach (TOC_META_FIELDS as $k) if (isset($in[$k]) && is_scalar($in[$k])) $m[$k] = str_replace(['<', '>'], ['＜', '＞'], trim((string)$in[$k]));
   $now = date('Y-m-d H:i:s');
   if (empty($m['建立時間'])) { $m['建立者'] = $who; $m['建立時間'] = $now; }
-  else { $m['更新者'] = $who; $m['更新時間'] = $now; }
+  unset($m['更新者'], $m['更新時間']); // 這個系統只「新增」目次到後台，不會更新後台的資料，所以更新者／更新時間一律留空
   // 儲存後把 toc/ 裡的檔名改成「刊名-年月-第O期」（如 齊魯學刊-202605-第3期.pdf）；刊名、年、月、期沒填齊就不改
   $newName = $name; $note = '';
-  $jn = preg_replace('/[\s《》「」\\\\\/:*?"<>|]+/u', '', (string)($m['刊名'] ?? ''));
+  $jn0 = (string)($m['刊名'] ?? '');
+  // 中文刊名去掉所有空白；英文刊名保留單字間的空白（壓成一個），檔名才讀得懂
+  $jn = trim(preg_replace('/[《》「」\\\\\/:*?"<>|]+/u', '', preg_replace('/\s+/u', preg_match('/\p{Han}/u', $jn0) ? '' : ' ', $jn0)));
   $yy = (string)($m['年'] ?? ''); $pp = (string)($m['期'] ?? '');
   $okMonth = preg_match('/^(\d{1,2})/', (string)($m['月'] ?? ''), $mm) && (int)$mm[1] >= 1 && (int)$mm[1] <= 12;
   if ($jn !== '' && preg_match('/^\d{4}$/', $yy) && $okMonth && $pp !== '') {
@@ -123,7 +126,8 @@ try {
     if (count($rows) === 0) throw new RuntimeException('找不到 ISSN ' . $v('ISSN') . ' 的期刊');
     if (count($rows) > 1) throw new RuntimeException('ISSN ' . $v('ISSN') . ' 對應到 ' . count($rows) . ' 本期刊，無法判斷');
   } else { // 沒有 ISSN：用刊名查（後台刊名是繁體；優先取名稱完全相同的）
-    $tname = preg_replace('/[\s《》「」]+/u', '', $v('刊名'));
+    // 中文刊名去掉所有空白；英文刊名保留單字間的空白
+    $tname = trim(preg_replace('/\s+/u', preg_match('/\p{Han}/u', $v('刊名')) ? '' : ' ', preg_replace('/[《》「」]+/u', '', $v('刊名'))));
     $rows = search_journals($tname);
     if (!$rows && ($trad = to_traditional($tname)) !== '' && $trad !== $tname) { $tname = $trad; $rows = search_journals($tname); }
     $exact = array_values(array_filter($rows, function ($x) use ($tname) { return $x['title'] === $tname; }));
@@ -138,11 +142,13 @@ try {
   $dupId = null;
   $items = site_rows('JournalItem_data.action', 'itemId', ['rqDTO.status' => '', 'rqDTO.volume' => '', 'rqDTO.period' => '', 'rqDTO.year' => $v('年'), 'rqDTO.journalId' => $jid]);
   foreach ($items as $x) if (trim((string)($x['volume'] ?? '')) === $v('卷') && trim((string)($x['period'] ?? '')) === $v('期') && trim((string)($x['year'] ?? '')) === $v('年')) { $dupId = $x['itemId']; break; }
-  if ($dupId) throw new RuntimeException("後台已有這一期（itemId {$dupId}），不重複新增");
+  $allowDup = ($_POST['allowdup'] ?? '') === '1'; // 前端勾了「允許重複」才略過重複檢查
+  if ($dupId && !$allowDup) throw new RuntimeException("後台已有這一期（itemId {$dupId}），不重複新增（若確定要再新增一筆，請勾選「允許重複」）");
+  $dupNote = $dupId ? "（注意：後台已有同一期 itemId {$dupId}，已勾選允許重複）" : '';
 
-  $label = ($jname !== '' ? "《{$jname}》" : '') . "journalId {$jid}・" . ($v('卷') !== '' ? '卷' . $v('卷') . ' ' : '') . '期' . $v('期') . '・' . $v('年') . '年' . $v('月') . '月';
+  $label =($jname !== '' ? "《{$jname}》" : '') . "journalId {$jid}・" . ($v('卷') !== '' ? '卷' . $v('卷') . ' ' : '') . '期' . $v('期') . '・' . $v('年') . '年' . $v('月') . '月';
   if ($dry) {
-    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => true, 'message' => '試送通過（未儲存）：將新增到 ' . $label . '，附件 ' . $name];
+    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => true, 'message' => '試送通過（未儲存）：將新增到 ' . $label . '，附件 ' . $name . $dupNote];
   } else {
     $data = [
       'rqDTO.status' => $v('狀態'), 'rqDTO.volume' => $v('卷'), 'rqDTO.period' => $v('期'), 'rqDTO.no' => $v('號'),
@@ -154,7 +160,7 @@ try {
     $j = json_decode($body, true);
     $itemId = is_array($j) ? ($j['result']['itemId'] ?? null) : null;
     if ($http !== 200 || !is_array($j) || ($j['code'] ?? 0) !== 200 || !$itemId) throw new RuntimeException('儲存失敗' . (is_array($j) && !empty($j['msg']) ? '：' . $j['msg'] : "（HTTP {$http}）"));
-    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => false, 'itemId' => $itemId, 'message' => '已新增到 ' . $label . '（itemId ' . $itemId . '）'];
+    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => false, 'itemId' => $itemId, 'message' => '已新增到 ' . $label . '（itemId ' . $itemId . '）' . $dupNote];
   }
 } catch (RuntimeException $e) {
   $result = ['time' => date('Y-m-d H:i:s'), 'ok' => false, 'dry' => $dry, 'message' => $e->getMessage()];

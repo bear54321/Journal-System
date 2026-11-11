@@ -31,8 +31,8 @@ function site_login() {
   [, , $eff] = site_call(TOC_SITE_BASE . 'Login.action', http_build_query(['account' => TOC_SITE_USER, 'pass' => TOC_SITE_PASS]));
   if (substr($eff, -strlen('Main.action')) !== 'Main.action') throw new RuntimeException('登入失敗（請確認帳密；不要連續重試以免帳號被鎖）');
 }
-function site_rows($endpoint, $orderColumn, $filters) {
-  $payload = ['dataDTO.startIndex' => 0, 'dataDTO.pageSize' => 1000, 'dataDTO.draw' => 1, 'dataDTO.orderDir' => 'desc', 'dataDTO.orderColumn' => $orderColumn] + $filters;
+function site_rows($endpoint, $orderColumn, $filters, $pageSize = 1000) {
+  $payload = ['dataDTO.startIndex' => 0, 'dataDTO.pageSize' => $pageSize, 'dataDTO.draw' => 1, 'dataDTO.orderDir' => 'desc', 'dataDTO.orderColumn' => $orderColumn] + $filters;
   [$body, $http] = site_call(TOC_SITE_BASE . $endpoint, http_build_query($payload), true);
   $j = json_decode($body, true);
   if ($http !== 200 || !is_array($j) || ($j['code'] ?? 0) !== 200) throw new RuntimeException($endpoint . ' 回應異常' . (is_array($j) && !empty($j['msg']) ? '：' . $j['msg'] : ''));

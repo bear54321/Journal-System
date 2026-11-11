@@ -10,7 +10,7 @@ $books = list_books();
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>郭廷以圖書館數位化資料編目工作臺</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="ui.css?v=40">
+<link rel="stylesheet" href="ui.css?v=42">
 <link rel="stylesheet" href="theme.css?v=14">
 <script src="theme.js?v=1"></script>
 </head>
@@ -100,6 +100,7 @@ $books = list_books();
       <button class="btn" type="button" id="tocOpen">另開視窗</button>
       <button class="btn" type="button" id="tocAi" title="用 AI 讀取封面／目錄頁，自動填入 ISSN、卷、期、號、年、月">AI 辨識</button>
       <button class="btn" type="button" id="tocDry" title="登入後台、找期刊、檢查重複，但不儲存">試送（不儲存）</button>
+      <label class="toc-allowdup" title="預設關閉：後台已有同一期（同期刊、同年、同卷、同期）時不會新增。勾選後會略過這項檢查，後台會多出一筆重複的資料（只能到後台刪除）"><input type="checkbox" id="tocAllowDup"> 允許重複</label>
       <button class="btn primary" type="button" id="tocUpload">上傳目次</button>
     </div>
     <p class="notice" id="tocStatus" aria-live="polite"></p>
@@ -274,9 +275,9 @@ $books = list_books();
 </dialog>
 <div class="toast" id="toast" role="status" hidden></div>
 <div class="notice-pop" id="noticePop" role="alert" hidden><button class="notice-x" type="button" aria-label="關閉提示" title="關閉">×</button><div class="notice-body"></div></div>
-<script>window.BOOKS = <?= json_encode(array_values($books), JSON_UNESCAPED_UNICODE) ?>; window.SERVER_KEY = <?= GEMINI_API_KEY !== '' ? 'true' : 'false' ?>; window.SECTION_BOOKS = <?= json_encode(SECTION_TITLE_BOOKS, JSON_UNESCAPED_UNICODE) ?>;</script>
+<script>window.BOOKS = <?= json_encode(array_values($books), JSON_UNESCAPED_UNICODE) ?>; window.SERVER_KEY = <?= GEMINI_API_KEY !== '' ? 'true' : 'false' ?>; window.SECTION_BOOKS = <?= json_encode(SECTION_TITLE_BOOKS, JSON_UNESCAPED_UNICODE) ?>; window.SECTION_SUBNUM = <?= json_encode(SECTION_SUBNUM_BOOKS, JSON_UNESCAPED_UNICODE) ?>;</script>
 <script src="app.js?v=24"></script>
 <script src="pages.js?v=50"></script>
-<script src="tocqs.js?v=5"></script>
-<script src="toc.js?v=12"></script>
+<script src="tocqs.js?v=6"></script>
+<script src="toc.js?v=16"></script>
 </body></html>

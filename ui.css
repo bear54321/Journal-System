@@ -787,3 +787,18 @@ dialog.img-preview { width: min(1100px, calc(100vw - 24px)); height: min(92vh, 1
 .toc-issn-row input { flex: 1 1 auto; min-width: 0; }
 .toc-issn-row .btn { flex: none; }
 .toc-cands { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin-top: 8px; }
+
+/* 期刊目次：手動裁切（toc.js）。框外變暗，框上有 8 個把手 */
+.toc-viewer.cropping, .toc-viewer.cropping * { cursor: crosshair; }
+.cr-box { position: absolute; z-index: 2; box-sizing: border-box; border: 2px solid var(--accent); box-shadow: 0 0 0 9999px rgba(0, 0, 0, .55); cursor: move !important; touch-action: none; }
+.cr-h { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; background: #fff; border: 2px solid var(--accent); border-radius: 3px; box-sizing: border-box; }
+.cr-nw { left: 0; top: 0; cursor: nwse-resize !important; } .cr-n { left: 50%; top: 0; cursor: ns-resize !important; } .cr-ne { left: 100%; top: 0; cursor: nesw-resize !important; }
+.cr-e { left: 100%; top: 50%; cursor: ew-resize !important; } .cr-se { left: 100%; top: 100%; cursor: nwse-resize !important; } .cr-s { left: 50%; top: 100%; cursor: ns-resize !important; }
+.cr-sw { left: 0; top: 100%; cursor: nesw-resize !important; } .cr-w { left: 0; top: 50%; cursor: ew-resize !important; }
+.cr-bar { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 24px); padding: 6px 8px; border-radius: 10px; background: rgba(0, 0, 0, .6); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.cr-bar button { border: 0; border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; background: rgba(255, 255, 255, .16); color: #fff; }
+.cr-bar button:hover { background: rgba(255, 255, 255, .28); }
+.cr-bar button.primary { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.cr-info { color: #fff; font-size: 12px; opacity: .85; font-family: var(--mono); }
+.toc-allowdup { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted, inherit); cursor: pointer; white-space: nowrap; }
+.toc-allowdup input { margin: 0; }

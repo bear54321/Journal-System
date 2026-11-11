@@ -20,6 +20,7 @@ def _is_text(t):
 
 
 NOISE = re.compile(r"^[0OoＯ○〇△▽▲AΔ\-—_\s]{1,8}$")
+WATERMARK = re.compile(r"僅供研究|請勿重製|勿重製散播")  # 館方浮水印「僅供研究參閱，請勿重製散播」不是題名
 NUM_CN = re.compile(r"^[%s]{1,4}$" % CN)
 ROLE = re.compile(r"^(.{2,10}?)(著|撰|譯|述|編|輯|纂|撰述|編譯|口述|筆述)$")
 CN_DIGIT = {"〇": 0, "零": 0, "一": 1, "二": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
@@ -89,6 +90,19 @@ def analyze(items, W, H, thread=False, first=False):
     return res
 
 
+RUNNING_HEAD = re.compile(r"(月刊|半月刊|季刊|週刊|旬刊|雙月刊|年刊|雜誌|學報|通訊|公報|第[0-9０-９一二三四五六七八九十百]{1,5}[期卷號集輯])")
+
+
+def _is_running_head(i, t, W, H, vertical):
+    """頁眉／頁腳的刊名（如「三民主義半月刊第十二期」）：貼著頁面邊緣、字是刊名或期數，每頁都有，不是文章題名。"""
+    if not RUNNING_HEAD.search(t):
+        return False
+    cx, cy = i["x"] + i["w"] / 2, i["y"] + i["h"] / 2
+    if vertical:
+        return cx > 0.86 * W or cx < 0.14 * W
+    return cy < 0.08 * H or cy > 0.92 * H
+
+
 def _analyze_raw(items, W, H, thread=False, first=False):
     items = [i for i in items if i["score"] >= 0.5 and i["text"].strip()]
     if not items:
@@ -115,7 +129,8 @@ def _analyze_raw(items, W, H, thread=False, first=False):
         if nums:
             printed = nums[-1][0]  # 版心上最下面（最靠近魚尾以下）的數字
 
-    clean = [i for i in main if not NOISE.match(i["text"].strip()) and _is_text(i["text"])]
+    clean = [i for i in main if not NOISE.match(i["text"].strip()) and _is_text(i["text"]) and not WATERMARK.search(i["text"])
+             and not (i["y"] + i["h"] / 2 > 0.94 * H and i["w"] > 1.5 * i["h"])]  # 頁面最底邊的橫排細條是館方浮水印（常被 OCR 切成「研究參閱」「製散播」等碎片），不是題名
     if not clean:
         return {"articles": [], "printed_page": printed}
     gs = {id(i): geom(i) for i in clean}
@@ -154,7 +169,8 @@ def _analyze_raw(items, W, H, thread=False, first=False):
         if HEAD.match(t) and ln <= 0.75 * max_len and len(t) <= 40:
             heads.append(i)
         elif (2 <= len(t) <= 20 and ln <= 0.5 * max_len and 0.8 * med_t <= a - body_top <= 0.25 * max_len
-              and th <= 1.6 * med_t and i["score"] >= 0.8 and not re.search(r"[。，、；：]$", t)):
+              and th <= 3.0 * med_t and i["score"] >= 0.8 and not re.search(r"[。，、；：]$", t)  # 文章題名常用比正文大的字（原本上限 1.6 倍會把它刷掉）；整本第一頁的封面大字已在前面處理
+              and not _is_running_head(i, t, W, H, vertical)):
             heads.append(i)
     heads.sort(key=lambda i: gs[id(i)][3])
     if heads:

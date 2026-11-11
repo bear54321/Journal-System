@@ -134,6 +134,11 @@ function section_joiner($book) {
   foreach (SECTION_TITLE_BOOKS as $name => $joiner) if (mb_strpos($book, $name) !== false) return $joiner;
   return null;
 }
+// 欄目只接在「括號子編號開頭的連載小題」前面的刊物（見 config.php 的 SECTION_SUBNUM_BOOKS）
+function section_subnum($book) {
+  foreach (SECTION_SUBNUM_BOOKS as $name) if (mb_strpos($book, $name) !== false) return true;
+  return false;
+}
 
 // ---- 「最初狀態」：第一次 AI 分析前的樣子（逐頁核對資料、篇目、頁碼） ----
 // 第一次用 AI 分析這一期時（analyze.php）自動記下，存在 data/<期>/initial/。之後可用 restoreInitial.php 一鍵還原。

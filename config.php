@@ -29,7 +29,10 @@ if (!defined('ANALYZE_MAX_EDGE')) define('ANALYZE_MAX_EDGE', 2000);
 // 題名要合併「欄目標題」的刊物：資料夾路徑裡出現的刊名 => 連接符號（欄目 + 連接符號 + 篇名）。
 // 這些刊物的分析會多一個 section_title 欄位（AI 只回報「這一頁版面上印出來的」欄目標題），前端依序組合題名，
 // 沒印欄目標題的頁面延用前面最近一頁的欄目，並可用目錄頁校正。目前只有大陸匪情季報（館員已確認「 - 」，前後各一個空格）。
-if (!defined('SECTION_TITLE_BOOKS')) define('SECTION_TITLE_BOOKS', ['大陸匪情季報' => ' - ']);
+if (!defined('SECTION_TITLE_BOOKS')) define('SECTION_TITLE_BOOKS', ['大陸匪情季報' => ' - ', '共匪暴政實錄' => ' - ']);
+// 其中「只有連載小題才合併欄目」的刊物（共匪暴政實錄，館員 2026-11-10 確認）：題名是「十二、暴政點滴 - (四)不祥的預兆」；
+// 只有篇名以括號子編號開頭（(四)）的連載小題才接上欄目標題，單一篇名（「十二、春旱影響春耕」）照原樣。欄目標題只印在系列的第一篇，後面的篇延用。
+if (!defined('SECTION_SUBNUM_BOOKS')) define('SECTION_SUBNUM_BOOKS', ['共匪暴政實錄']);
 // 期刊目次：圖書館後台（libAdmin，沒有 API，uploadToc.php 以表單請求模擬）。帳密請放 config.local.php，不要寫在這裡。
 if (!defined('TOC_SITE_BASE')) define('TOC_SITE_BASE', 'https://lib.mh.sinica.edu.tw/libAdmin/manage/');
 if (!defined('TOC_SITE_USER')) define('TOC_SITE_USER', '');

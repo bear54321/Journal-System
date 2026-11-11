@@ -4,15 +4,33 @@
 require_once __DIR__ . '/lib.php';
 require_post();
 
-$apiKey = trim((string)($_POST['api_key'] ?? ''));
-if ($apiKey !== '' && !preg_match('/^[A-Za-z0-9_.\-]{20,200}$/', $apiKey)) out('金鑰格式不正確，請重新貼上。', 400);
-if ($apiKey === '') $apiKey = GEMINI_API_KEY;
-if ($apiKey === '') out('尚未設定 AI 金鑰：請按左側「AI 設定」輸入您自己的 Gemini API 金鑰。', 401);
 if (!function_exists('curl_init')) out('PHP 沒有啟用 curl 擴充', 500);
 
 $imgs = $_POST['images'] ?? [];
 if (!is_array($imgs) || !$imgs || count($imgs) > 3) out('請提供 1～3 張影像', 400);
 $hint = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 120);
+
+// 本機 OCR 分析（engine=local）：不需要金鑰、不連網、不耗額度，規則比 Gemini 粗略
+if (($_POST['engine'] ?? '') === 'local') {
+  require_once __DIR__ . '/tocLocal.php';
+  $pages = [];
+  foreach ($imgs as $b64) {
+    $raw = base64_decode((string)$b64, true);
+    if ($raw === false || $raw === '' || strlen($raw) > 12 * 1024 * 1024) out('影像資料不正確', 400);
+    $pages[] = toc_local_ocr_items($raw);
+  }
+  $res = toc_local_parse($pages, $hint);
+  $res['model'] = '本機 OCR';
+  require_once __DIR__ . '/tocmatch.php';
+  toc_apply_journal_match($res); // 刊名常錯一兩個字：和後台期刊清單比對，校正成正式刊名（並帶出 ISSN）
+  if (!empty($_POST['debug'])) $res['rows'] = array_map('toc_rows', $pages); // 除錯：OCR 讀到的每一列文字（依頁）
+  out_json($res);
+}
+
+$apiKey = trim((string)($_POST['api_key'] ?? ''));
+if ($apiKey !== '' && !preg_match('/^[A-Za-z0-9_.\-]{20,200}$/', $apiKey)) out('金鑰格式不正確，請重新貼上。', 400);
+if ($apiKey === '') $apiKey = GEMINI_API_KEY;
+if ($apiKey === '') out('尚未設定 AI 金鑰：請按左側「AI 設定」輸入您自己的 Gemini API 金鑰。', 401);
 
 $prompt = "這是一份期刊的封面或目錄頁影像（可能是簡體或繁體中文）。請讀出下列資料，只填影像上實際印出來的內容；看不到就回空字串，不要推測、不要編造。\n"
   . "- ISSN：格式如 1005-1597（只在影像上有印 ISSN 時才填；常見於封面、版權頁或刊名旁）。\n"
@@ -80,4 +98,6 @@ $res = [];
 foreach (['ISSN', '刊名', '卷', '期', '號', '年', '月'] as $k) $res[$k] = str_replace(['<', '>'], ['＜', '＞'], trim((string)($r[$k] ?? '')));
 if ($res['ISSN'] !== '' && !preg_match('/^\d{4}-\d{3}[\dXx]$/', $res['ISSN'])) $res['ISSN'] = ''; // 格式不對就不填，避免填入錯誤的 ISSN
 $res['model'] = $used;
+require_once __DIR__ . '/tocmatch.php';
+toc_apply_journal_match($res); // 刊名和後台期刊清單比對，校正成正式刊名（簡體會轉繁體；並帶出 ISSN）
 out_json($res);

@@ -3,6 +3,7 @@
 #   GET  /ping                                 → ok
 # 只監聽 127.0.0.1。由 start.bat 啟動，也可雙擊 ocr\啟動OCR.bat。
 import json
+import re
 import os
 import sys
 import threading
@@ -17,9 +18,28 @@ PORT = int(os.environ.get("OCR_PORT", sys.argv[1] if len(sys.argv) > 1 else "876
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # 內嵌版 Python 預設不會把腳本所在資料夾放進模組搜尋路徑
 import analyze_local  # noqa: E402
-from rapidocr import RapidOCR  # noqa: E402
+from rapidocr import RapidOCR, OCRVersion  # noqa: E402
 
-ENGINE = RapidOCR()
+# 偵測／辨識模型：優先用 ocr/models/ 裡的 PP-OCRv6 medium（比內建的 small 準，尤其是小字的作者名；每頁約 13～18 秒，框選一小塊則很快）。
+# 檔案不在、載入失敗，或設環境變數 OCR_MODEL=small，就退回 RapidOCR 內建的 small（行為和以前完全一樣）。
+MODELS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
+
+
+def make_engine():
+    det, rec, dic = (os.path.join(MODELS, "PP-OCRv6_medium_" + n) for n in ("det.onnx", "rec.onnx", "dict.txt"))
+    if os.environ.get("OCR_MODEL", "medium").lower() != "small" and all(os.path.isfile(p) for p in (det, rec, dic)):
+        try:
+            eng = RapidOCR(params={"Det.model_path": det, "Det.ocr_version": OCRVersion.PPOCRV6,
+                                   "Rec.model_path": rec, "Rec.rec_keys_path": dic, "Rec.ocr_version": OCRVersion.PPOCRV6})
+            print("OCR 模型：PP-OCRv6 medium", flush=True)
+            return eng
+        except Exception as e:  # noqa: BLE001
+            print("PP-OCRv6 medium 載入失敗，改用內建 small：%s" % e, flush=True)
+    print("OCR 模型：PP-OCRv6 small（內建）", flush=True)
+    return RapidOCR()
+
+
+ENGINE = make_engine()
 LOCK = threading.Lock()  # onnxruntime session 一次只處理一張，簡單且穩
 
 
@@ -66,7 +86,16 @@ def join_reading_order(items):
         items = sorted(items, key=lambda i: -(i["x"] + i["w"] / 2))
     else:
         items = sorted(items, key=lambda i: (round((i["y"] + i["h"] / 2) / max(8.0, i["h"] * 0.6)), i["x"]))
-    return "".join(i["text"] for i in items)
+    if vertical:
+        return "".join(i["text"] for i in items)
+    # 橫排：相鄰兩個文字框都是英文字母時補一個空白（「The China Review」「An Interdisciplinary…」不要黏成一個字）
+    out = ""
+    for i in items:
+        t = i["text"]
+        if out and re.search(r"[A-Za-z.,;:)]$", out) and re.match(r"[A-Za-z(]", t) and (out[-1].isalpha() or t[0].isalpha()):
+            out += " "
+        out += t
+    return out
 
 
 def cells_fallback(img):

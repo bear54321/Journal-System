@@ -20,6 +20,11 @@ try {
     $trad = to_traditional($title);
     if ($trad !== '' && $trad !== $title) { $items = search_journals($trad); $note = "已把刊名轉成繁體「{$trad}」再查"; }
   }
+  if (!$items) { // 刊名有錯字（OCR 常見）：和後台期刊清單比對，找字很接近的那一本
+    require_once __DIR__ . '/tocmatch.php';
+    $m = toc_match_journal($title);
+    if ($m) { $items = [['journalId' => $m['journalId'], 'title' => $m['fullTitle'], 'issn' => $m['issn']]]; $note = "刊名「{$title}」和後台「{$m['title']}」很接近，已採用後者"; }
+  }
   out_json(['items' => $items, 'note' => $note]);
 } catch (RuntimeException $e) {
   out($e->getMessage(), 502);
