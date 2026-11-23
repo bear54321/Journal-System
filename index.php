@@ -310,9 +310,9 @@ $books = list_books();
 <div class="toast" id="toast" role="status" hidden></div>
 <div class="notice-pop" id="noticePop" role="alert" hidden><button class="notice-x" type="button" aria-label="關閉提示" title="關閉">×</button><div class="notice-body"></div></div>
 <script>window.BOOKS = <?= json_encode(array_values($books), JSON_UNESCAPED_UNICODE) ?>; window.SERVER_KEY = <?= GEMINI_API_KEY !== '' ? 'true' : 'false' ?>; window.SECTION_BOOKS = <?= json_encode(SECTION_TITLE_BOOKS, JSON_UNESCAPED_UNICODE) ?>; window.SECTION_SUBNUM = <?= json_encode(SECTION_SUBNUM_BOOKS, JSON_UNESCAPED_UNICODE) ?>;</script>
-<script src="app.js?v=24"></script>
+<script src="app.js?v=25"></script>
 <script src="pages.js?v=50"></script>
 <script src="tocqs.js?v=6"></script>
-<script src="toc.js?v=18"></script>
+<script src="toc.js?v=19"></script>
 <script src="fulltext.js?v=4"></script>
 </body></html>

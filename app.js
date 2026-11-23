@@ -10,14 +10,19 @@ const META_GROUPS = [
 const META_DEFAULT = { '語言': '中文', '典藏單位': '中研院近史所', '目錄顯示': '是', '數位物件前台開放權限': '是', '數位物件開放限制': '限登入/IP範圍', '前台可否下載': '是', '是否製作浮水印': '是', '線裝書': '否' };
 
 /* ---------- 與後端溝通 ---------- */
-// 使用者自己的 Gemini 金鑰：只存在這個瀏覽器（localStorage），呼叫 analyze.php 時才帶上
+// 使用者自己的 Gemini 金鑰：只存在這個瀏覽器（localStorage），呼叫會用到 Gemini 的端點時才由 api() 帶上
 const KEY_STORE = 'journal-gemini-key';
 const getUserKey = () => { try { return localStorage.getItem(KEY_STORE) || ''; } catch (e) { return ''; } };
 const setUserKey = k => { try { if (k) localStorage.setItem(KEY_STORE, k); else localStorage.removeItem(KEY_STORE); return true; } catch (e) { return false; } };
 // opts.keepalive：離開頁面時送出的存檔，瀏覽器會讓它在頁面關閉後繼續送完（上限約 64KB，超過就退回一般請求）
 const encLen = data => new URLSearchParams(data).toString().length;
+// 前端呼叫伺服器只能走 api()（eval/tools/check-conventions.js 會檢查）：金鑰、錯誤處理都在這裡一處處理。
+// data 可以是物件，也可以是 URLSearchParams（同名欄位要重複送，例如 images[]）
+const GEMINI_ENDPOINTS = ['analyze.php', 'analyzeToc.php', 'lookupJournal.php'];
 const api = (ep, data, opts) => {
-  const body = new URLSearchParams(ep === 'analyze.php' && !(data && data.api_key) && getUserKey() ? { ...data, api_key: getUserKey() } : data);
+  const body = new URLSearchParams(data);
+  // 呼叫端已經指定 api_key（例如「測試金鑰」）就不覆蓋；用本機 OCR（engine=local）不會用到 Gemini，不把金鑰送出去
+  if (GEMINI_ENDPOINTS.includes(ep) && !body.has('api_key') && body.get('engine') !== 'local') { const k = getUserKey(); if (k) body.append('api_key', k); }
   const keepalive = !!(opts && opts.keepalive) && body.toString().length < 60000;
   return fetch(ep, { method: 'POST', body, keepalive })
     .then(r => r.text().then(t => { if (!r.ok) throw new Error(t || r.status); return t; }));

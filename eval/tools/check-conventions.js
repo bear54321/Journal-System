@@ -11,6 +11,9 @@
 //     和 tocsite.php（圖書館後台 site_call）
 //   - Gemini 的網址 generativelanguage.googleapis.com 只能出現在 lib.php
 //   - OCR_LOCAL_URL 只能出現在 lib.php 和 config*.php
+//
+// 規則 4：前端（根目錄的 .js，app.js 除外）不可以自己 fetch／XMLHttpRequest，一律用 app.js 的 api()
+//         （行為由 eval/tools/check-frontend.js 檢查：金鑰何時帶、錯誤怎麼丟）。
 const fs = require('fs');
 const path = require('path');
 
@@ -61,6 +64,13 @@ function check() {
     if (/^save[A-Za-z]*\.php$/.test(path.basename(rel)) && /\$_(POST|REQUEST)\b/.test(src) && !/\bclean_text\s*\(/.test(src)) {
       errs.push(`${rel} 讀了使用者輸入卻沒有呼叫 clean_text()。${RULE} 修法：存檔前對每個文字欄位呼叫 clean_text()（沒有文字欄位就不用讀 $_POST）。`);
     }
+  }
+  // 規則 4：前端呼叫伺服器只能走 app.js 的 api()
+  for (const f of fs.readdirSync(ROOT)) {
+    if (!f.endsWith('.js') || f === 'app.js' || f === 'base.js') continue; // base.js 是舊版介面（jQuery），page_work/ 是獨立頁面，都不載入 app.js
+    fs.readFileSync(path.join(ROOT, f), 'utf8').split(/\r?\n/).forEach((line, i) => {
+      if (!isComment(line) && /\b(fetch\s*\(|XMLHttpRequest)/.test(line)) errs.push(`${f}:${i + 1} 自己呼叫了 fetch／XMLHttpRequest。規則：前端呼叫伺服器一律用 app.js 的 api()，Gemini 金鑰與錯誤處理都在那裡處理。修法：改成 await api('端點.php', { … })；要重複送同名欄位（images[]）就傳 URLSearchParams。`);
+    });
   }
   return errs;
 }

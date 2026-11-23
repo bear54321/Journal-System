@@ -54,6 +54,12 @@ step('中文數字轉換各份實作的結果是否一致（eval/tools/check-num
   return r.status !== 0;
 });
 
+step('前端 api() 行為（eval/tools/check-frontend.js）', () => {
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'eval', 'tools', 'check-frontend.js')], { encoding: 'utf8' });
+  console.log((r.stdout + r.stderr).replace(/^/gm, '   ').trimEnd());
+  return r.status !== 0;
+});
+
 step('存檔／讀檔端點冒煙測試（eval/tools/smoke-test.js，用暫時資料夾，不碰 data/）', () => {
   const r = spawnSync(process.execPath, [path.join(ROOT, 'eval', 'tools', 'smoke-test.js'), PHP], { encoding: 'utf8' });
   console.log((r.stdout + r.stderr).replace(/^/gm, '   ').trimEnd());
