@@ -9,7 +9,7 @@ $page = isset($_GET['p']) ? (string)$_GET['p'] : '';
 $images = list_images($book);
 $file = image_path($book, $page, $images);
 if ($file === null && is_file(IMG_PLACEHOLDER)) $file = IMG_PLACEHOLDER;
-if ($file === null) out('not found', 404);
+if ($file === null) out('找不到影像', 404);
 
 header('Content-Type: ' . (image_mime($file) ?? 'application/octet-stream'));
 header('Content-Length: ' . filesize($file));

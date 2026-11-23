@@ -4,10 +4,7 @@ require_once __DIR__ . '/lib.php';
 
 require_post();
 $book = get_book();
-$raw = isset($_POST['data']) ? (string)$_POST['data'] : '';
-if ($raw === '' || strlen($raw) > INDEX_MAX_BYTES) out('bad data', 400);
-$in = json_decode($raw, true);
-if (!is_array($in) || count($in) > 3000) out('bad data', 400);
+$in = read_json_post('data', 3000);
 
 function clean_str($v) { return mb_substr(clean_text($v), 0, 200); }
 $out = [];

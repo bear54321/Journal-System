@@ -53,7 +53,7 @@ if ($action === 'attach') {
 }
 
 $name = (string)($_REQUEST['f'] ?? '');
-if (!isset($files[$name])) out('not found', 404);
+if (!isset($files[$name])) out('找不到這個檔案', 404);
 $path = $dir . DIRECTORY_SEPARATOR . $name;
 
 if ($action === 'file') {
@@ -72,8 +72,7 @@ if ($action === 'status') out_json($log[$name] ?? new stdClass());
 if ($action === 'info') out_json(['meta' => $allMeta[$name] ?? new stdClass(), 'upload' => $log[$name] ?? new stdClass()]);
 if ($action === 'savemeta') {
   require_post();
-  $in = json_decode((string)($_POST['meta'] ?? ''), true);
-  if (!is_array($in)) out('bad meta', 400);
+  $in = read_json_post('meta');
   $m = $allMeta[$name] ?? [];
   foreach (TOC_META_FIELDS as $k) if (isset($in[$k]) && is_scalar($in[$k])) $m[$k] = clean_text(trim((string)$in[$k]));
   $now = date('Y-m-d H:i:s');
@@ -100,7 +99,7 @@ if ($action === 'savemeta') {
   });
   out_json($m + ['_name' => $newName, '_note' => $note]);
 }
-if ($action !== 'upload' && $action !== 'dryrun') out('bad action', 400);
+if ($action !== 'upload' && $action !== 'dryrun') out('不支援的操作', 400);
 require_post();
 $dry = $action === 'dryrun';
 

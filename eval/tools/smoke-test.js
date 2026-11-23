@@ -174,6 +174,21 @@ try {
     const badKey = call('analyze.php', { book: BOOK, mode: 'page', page: '001', api_key: 'bad key!' });
     assert.ok(badKey.status === 400 && badKey.body.includes('金鑰格式不正確'), badKey.status + ' ' + badKey.body.slice(0, 60));
   });
+  t('錯誤訊息：都是白話中文，並說明哪裡不對（前端會直接顯示給使用者）', () => {
+    const msg = (r, status, text) => assert.ok(r.status === status && r.body.includes(text), `預期 ${status}「${text}」，實際 ${r.status}「${r.body.slice(0, 50)}」`);
+    msg(call('giveData.php', { book: '../x' }), 400, '期刊名稱不正確');
+    msg(call('saveIndex.php', {}, { method: 'GET', get: { book: BOOK } }), 405, '只能用 POST');
+    msg(call('saveIndex.php', { book: BOOK }), 400, '沒有收到資料');
+    msg(call('saveIndex.php', { book: BOOK, tmpData: '[1,2' }), 400, '資料格式不正確');
+    msg(call('saveIndex.php', { book: BOOK, tmpData: 'x'.repeat(2 * 1024 * 1024 + 1) }), 400, '資料太大');
+    msg(call('saveIndex.php', { book: BOOK, tmpData: JSON.stringify({ n1: { title: '' } }) }), 400, '沒有題名');
+    msg(call('saveIndex.php', { book: BOOK, tmpData: JSON.stringify({ 'bad uid!': { title: 'x' } }) }), 400, '篇目編號不正確');
+    msg(call('saveTocMap.php', { book: BOOK, data: JSON.stringify(Array.from({ length: 3001 }, () => ({ tocPage: '1', section: 's', title: 't' }))) }), 400, '資料筆數太多');
+    msg(call('saveMeta.php', { book: BOOK, meta: 'nope' }), 400, '資料格式不正確');
+    msg(call('savePageno.php', { book: BOOK, page: '999', pageno: '1' }), 400, '找不到影像：999');
+    msg(call('savePageno.php', { book: BOOK }), 400, '缺少參數');
+    msg(call('savePageRec.php', { book: BOOK, data: JSON.stringify({ '999': { title: 'x' } }) }), 400, '找不到影像：999');
+  });
   t('錯誤碼：不能用 GET 存檔、壞的期刊名、空題名、過大的資料', () => {
     assert.strictEqual(call('saveIndex.php', {}, { method: 'GET', get: { book: BOOK } }).status, 405);
     assert.strictEqual(call('giveData.php', { book: '../x' }).status, 400);

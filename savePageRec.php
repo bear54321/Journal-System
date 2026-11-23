@@ -5,10 +5,7 @@ require_once __DIR__ . '/lib.php';
 
 require_post();
 $book = get_book();
-$raw = isset($_POST['data']) ? (string)$_POST['data'] : '';
-if ($raw === '' || strlen($raw) > INDEX_MAX_BYTES) out('bad data', 400);
-$in = json_decode($raw, true);
-if (!is_array($in)) out('bad data', 400);
+$in = read_json_post('data');
 
 $images = array_map('strval', array_keys(list_images($book)));
 $valid = array_flip($images);
@@ -21,7 +18,7 @@ function article($a) {
 $out = [];
 foreach ($in as $label => $r) {
   $label = (string)$label;
-  if (!isset($valid[$label])) out('unknown page: ' . $label, 400);
+  if (!isset($valid[$label])) out('找不到影像：' . $label, 400);
   if (!is_array($r)) continue;
   $rec = article($r);
   $rec['own'] = empty($r['own']) ? 0 : 1;

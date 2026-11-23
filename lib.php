@@ -16,7 +16,19 @@ function out_json($data) {
 }
 
 function require_post() {
-  if ($_SERVER['REQUEST_METHOD'] !== 'POST') out('POST only', 405);
+  if ($_SERVER['REQUEST_METHOD'] !== 'POST') out('這個動作只能用 POST 送出', 405);
+}
+
+// 讀 POST 裡的 JSON 欄位（存檔端點共用）：沒有、太大、不是 JSON 物件／陣列、項目太多，就直接回錯誤給前端。
+// 錯誤訊息會直接顯示給使用者，一律寫白話中文（eval/tools/check-conventions.js 會檢查 out() 的訊息有中文）。
+function read_json_post($key, $maxItems = null) {
+  $raw = isset($_POST[$key]) ? (string)$_POST[$key] : '';
+  if ($raw === '') out('沒有收到資料（欄位 ' . $key . '）', 400);
+  if (strlen($raw) > INDEX_MAX_BYTES) out('資料太大（上限 ' . (int)(INDEX_MAX_BYTES / 1048576) . ' MB）', 400);
+  $in = json_decode($raw, true);
+  if (!is_array($in)) out('資料格式不正確（欄位 ' . $key . ' 不是 JSON）', 400);
+  if ($maxItems !== null && count($in) > $maxItems) out('資料筆數太多（上限 ' . $maxItems . ' 筆）', 400);
+  return $in;
 }
 
 // 使用者輸入的文字一律經過這裡再存檔：前端會把部分文字當 HTML 插入，所以把 < > 換成全形，並去掉控制字元。
@@ -95,7 +107,7 @@ function get_book($key = 'book') {
       || preg_match('/[\x00-\x1f\\\\]/', $book) || strpos($book, '..') !== false
       || $book[0] === '/' || substr($book, -1) === '/' || strpos($book, '//') !== false
       || in_array('.', explode('/', $book), true)) {
-    out('bad book', 400);
+    out('期刊名稱不正確', 400);
   }
   return $book;
 }
@@ -120,7 +132,7 @@ function book_file($book, $key) {
 }
 
 function ensure_dir($dir) {
-  if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) out('cannot create dir', 500);
+  if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) out('無法建立資料夾', 500);
 }
 
 function read_json_file($path, $default) {
@@ -140,10 +152,10 @@ function write_json_file($path, $data) {
   ensure_dir(dirname($path));
   $tmp = $path . '.' . bin2hex(random_bytes(4)) . '.tmp';
   $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-  if ($json === false || file_put_contents($tmp, $json, LOCK_EX) === false) out('write failed', 500);
+  if ($json === false || file_put_contents($tmp, $json, LOCK_EX) === false) out('寫入檔案失敗', 500);
   if (!rename($tmp, $path)) {
     @unlink($tmp);
-    out('write failed', 500);
+    out('寫入檔案失敗', 500);
   }
 }
 
@@ -151,7 +163,7 @@ function write_json_file($path, $data) {
 function with_lock($dir, $fn) {
   ensure_dir($dir);
   $fp = fopen($dir . DIRECTORY_SEPARATOR . '.lock', 'c');
-  if (!$fp) out('lock failed', 500);
+  if (!$fp) out('無法鎖定資料夾（可能有別的存檔正在進行）', 500);
   flock($fp, LOCK_EX);
   try {
     return $fn();

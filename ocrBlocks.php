@@ -44,7 +44,7 @@ if ($action === 'cached') {
   }
   out_json(['pages' => (object)$res]);
 }
-if ($action !== 'get') out('bad action', 400);
+if ($action !== 'get') out('不支援的操作', 400);
 require_curl();
 
 $label = (string)($_POST['page'] ?? '');

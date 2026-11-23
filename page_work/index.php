@@ -5,7 +5,7 @@ $book = isset($_GET['no']) ? trim((string)$_GET['no']) : '';
 if ($book === '' || preg_match('/[\x00-\x1f\\\\]/', $book) || strpos($book, '..') !== false
     || $book[0] === '/' || substr($book, -1) === '/' || strpos($book, '//') !== false) {
   http_response_code(400);
-  exit('bad book');
+  exit('期刊名稱不正確');
 }
 $images = array_map('strval', array_keys(list_images($book)));
 $map = read_json_file(book_file($book, 'pageno'), []);

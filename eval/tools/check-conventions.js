@@ -43,6 +43,8 @@ const IMG_RULES = [
   ['自己寫了影像的 MIME 對照', /image\/(png|gif|webp)/, '用 lib.php 的 IMAGE_TYPES，或 image_mime($path)'],
   ['自己寫了影像副檔名的 regex', /jpe\?g\|/, '用 lib.php 的 is_image_file($name)'],
 ];
+// 規則 7 用：抓 out('…')／exit('…') 的訊息字串（只處理單引號字串；變數或串接的部分不檢查）
+const OUT_MSG = /\b(?:out|exit)\(\s*'((?:[^'\\]|\\.)*)'/g;
 const isComment = line => /^\s*(\/\/|#|\*|\/\*)/.test(line);
 
 function check() {
@@ -59,6 +61,14 @@ function check() {
         if (re.test(line) && !allowed.includes(rel)) {
           errs.push(`${rel}:${i + 1} ${what}。規則：對外連線只能走固定的入口（lib.php；圖書館後台是 tocsite.php），這樣逾時、重試、憑證、金鑰的修正只要改一處。修法：${fix}。`);
         }
+      }
+    });
+    lines.forEach((line, i) => {
+      if (isComment(line)) return;
+      OUT_MSG.lastIndex = 0;
+      let m;
+      while ((m = OUT_MSG.exec(line))) {
+        if (m[1] !== 'ok' && !/[㐀-鿿]/.test(m[1])) errs.push(`${rel}:${i + 1} 錯誤訊息「${m[1]}」沒有中文。規則：out()／exit() 的訊息會直接顯示給使用者，一律寫白話中文，說明哪裡不對（成功回應 'ok' 例外，前端靠它判斷）。修法：改成中文；欄位格式問題可用 lib.php 的 read_json_post()，它已經有現成的訊息。`);
       }
     });
     if (rel === 'lib.php') continue;
@@ -78,11 +88,19 @@ function check() {
         errs.push(`${rel}:${i + 1} 自己處理了 < >。${RULE} 修法：改呼叫 clean_text()。`);
       }
     });
+    lines.forEach((line, i) => {
+      if (/^save[A-Za-z]*\.php$/.test(path.basename(rel)) && !isComment(line) && /json_decode\s*\(.*\$_(POST|REQUEST)/.test(line)) {
+        errs.push(`${rel}:${i + 1} 自己驗證 POST 的 JSON 欄位。規則：存檔端點的 JSON 欄位（大小、格式、筆數）驗證統一用 lib.php 的 read_json_post()，各寫一份訊息和上限就會不一致。修法：$in = read_json_post('欄位名', 最多幾筆);`);
+      }
+    });
     if (/^save[A-Za-z]*\.php$/.test(path.basename(rel)) && /\$_(POST|REQUEST)\b/.test(src) && !/\bclean_text\s*\(/.test(src)) {
       errs.push(`${rel} 讀了使用者輸入卻沒有呼叫 clean_text()。${RULE} 修法：存檔前對每個文字欄位呼叫 clean_text()（沒有文字欄位就不用讀 $_POST）。`);
     }
   }
-  // 規則 6：影像檔的路徑與種類（img_dir、副檔名 regex、MIME 對照）只在 lib.php 處理，其他 PHP 用
+  // 規則 7：PHP 的 out()／exit() 錯誤訊息要有中文（前端會直接顯示給使用者），'ok' 例外；
+//         存檔端點的 JSON 欄位驗證用 lib.php 的 read_json_post()，不要各寫一份。
+//
+// 規則 6：影像檔的路徑與種類（img_dir、副檔名 regex、MIME 對照）只在 lib.php 處理，其他 PHP 用
 //         image_path／require_image／read_image／is_image_file／image_mime／IMAGE_TYPES。
 //
 // 規則 5：每一期的資料檔名（index／meta／pageno／pagerec／tocmap 的 .json）只在 lib.php 的 BOOK_FILES 寫，

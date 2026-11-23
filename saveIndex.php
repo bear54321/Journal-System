@@ -4,16 +4,12 @@ require_once __DIR__ . '/lib.php';
 
 require_post();
 $book = get_book();
-$raw = isset($_POST['tmpData']) ? (string)$_POST['tmpData'] : '';
-if ($raw === '' || strlen($raw) > INDEX_MAX_BYTES) out('bad tmpData', 400);
-
-$in = json_decode($raw, true);
-if (!is_array($in) || count($in) > 5000) out('bad tmpData', 400);
+$in = read_json_post('tmpData', 5000);
 
 $out = [];
 foreach ($in as $uid => $node) {
   $uid = (string)$uid;
-  if (!preg_match('/^[A-Za-z0-9_.-]{1,64}$/', $uid) || !is_array($node)) out('bad node: ' . $uid, 400);
+  if (!preg_match('/^[A-Za-z0-9_.-]{1,64}$/', $uid) || !is_array($node)) out('篇目編號不正確：' . $uid, 400);
 
   $pageList = '';
   if (isset($node['page_list']) && is_array($node['page_list'])) {
@@ -31,7 +27,7 @@ foreach ($in as $uid => $node) {
     'page2'       => clean_text($node['page2'] ?? ''),
     'pid'         => clean_text($node['pid'] ?? 'start'),
   ];
-  if ($item['title'] === '') out('empty title: ' . $uid, 400);
+  if ($item['title'] === '') out('這筆篇目沒有題名：' . $uid, 400);
   // 自訂範圍用 page_list，起訖頁要留空；一般範圍則相反
   if ($pageList !== '') { $item['page1'] = ''; $item['page2'] = ''; }
   if (isset($node['sort'])) $item['sort'] = (int)$node['sort'];

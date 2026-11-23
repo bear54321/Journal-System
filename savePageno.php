@@ -10,13 +10,11 @@ $images = list_images($book);
 
 $changes = [];
 if (isset($_POST['data'])) {
-  $decoded = json_decode((string)$_POST['data'], true);
-  if (!is_array($decoded)) out('bad data', 400);
-  $changes = $decoded;
+  $changes = read_json_post('data');
 } elseif (isset($_POST['page'])) {
   $changes[(string)$_POST['page']] = isset($_POST['pageno']) ? (string)$_POST['pageno'] : '';
 } else {
-  out('bad request', 400);
+  out('缺少參數：要有 page 與 pageno，或 data', 400);
 }
 
 $dir = book_dir(DATA_DIR, $book);
@@ -26,7 +24,7 @@ with_lock($dir, function () use ($dir, $book, $images, $changes) {
   $order = array_flip(array_map('strval', array_keys($images)));
   foreach ($changes as $img => $pno) {
     $img = (string)$img;
-    if (!isset($order[$img])) out('unknown page: ' . $img, 400);
+    if (!isset($order[$img])) out('找不到影像：' . $img, 400);
     $pno = trim(clean_text($pno));
     if ($pno === '') unset($map[$img]);
     else $map[$img] = [$img, $book, $order[$img] + 1, $pno];

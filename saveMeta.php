@@ -19,8 +19,7 @@ if (($_POST['action'] ?? '') === 'get') {
   out($meta ? json_encode($meta, JSON_UNESCAPED_UNICODE) : '{}');
 }
 
-$in = json_decode((string)($_POST['meta'] ?? ''), true);
-if (!is_array($in)) out('bad meta', 400);
+$in = read_json_post('meta');
 
 $meta = [];
 foreach (META_FIELDS as $field) {
