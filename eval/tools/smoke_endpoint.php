@@ -10,6 +10,8 @@ $tmp = getenv('SMOKE_DIR');
 if (!$tmp || !is_dir($tmp)) { fwrite(STDERR, "SMOKE_DIR 未設定\n"); exit(2); }
 define('DATA_DIR', $tmp . '/data');
 define('IMG_DIR', $tmp . '/img');
+define('SKIP_LOCAL_CONFIG', true); // 不讀 config.local.php：測試絕不能用到真正的 Gemini 金鑰或後台帳密
+if (getenv('SMOKE_OCR_URL')) define('OCR_LOCAL_URL', getenv('SMOKE_OCR_URL')); // 指到測試用的假 OCR 服務
 
 $req = json_decode((string)file_get_contents($argv[1] ?? ''), true);
 if (is_array($req) && ($req['endpoint'] ?? '') === '@ensure_initial') { // 不是端點，是 lib.php 的函式（analyze.php 第一次分析時才會呼叫，這裡直接呼叫來測）

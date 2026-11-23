@@ -19,7 +19,8 @@ define('INDEX_HISTORY_KEEP', 20);
 define('INDEX_MAX_BYTES', 2 * 1024 * 1024);
 
 // AI 辨識（Gemini）：金鑰放在 config.local.php，不要寫在這裡
-if (is_file(__DIR__ . '/config.local.php')) require_once __DIR__ . '/config.local.php';
+// （SKIP_LOCAL_CONFIG：eval/tools/smoke-test.js 用，測試不讀這台電腦的金鑰與帳密設定）
+if (!defined('SKIP_LOCAL_CONFIG') && is_file(__DIR__ . '/config.local.php')) require_once __DIR__ . '/config.local.php';
 if (!defined('GEMINI_API_KEY')) define('GEMINI_API_KEY', '');
 if (!defined('GEMINI_MODEL')) define('GEMINI_MODEL', 'gemini-3.5-flash');
 // 依序嘗試的模型：免費額度（每個模型各自計算，每天有請求次數上限）用完時改用下一個

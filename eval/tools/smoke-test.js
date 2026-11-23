@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..', '..');
 const PHP = process.argv[2] || process.env.PHP || 'php';
@@ -16,7 +16,34 @@ if (spawnSync(PHP, ['-v']).error) { console.log(`找不到 PHP（${PHP}），略
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'journal-smoke-'));
 const BOOK = '分類/測試期刊 v.1 no.2';
-const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]); // 夠用的假 jpg 檔頭
+// 影像：用 PHP 的 GD 畫一張真的小 jpg（OCR 的後處理要真的影像）；沒有 GD 就退回假檔頭，並略過需要真影像的測試
+const gen = spawnSync(PHP, ['-r', 'if (!function_exists("imagejpeg")) exit(3); $im = imagecreatetruecolor(40, 60); imagefill($im, 0, 0, 0xFFFFFF); imagejpeg($im);']);
+const HAS_GD = gen.status === 0 && gen.stdout.length > 100;
+const JPG = HAS_GD ? gen.stdout : Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+const HAS_CURL = spawnSync(PHP, ['-r', 'exit(function_exists("curl_init") ? 0 : 1);']).status === 0;
+
+// 假的本機 OCR 服務（PHP 內建伺服器）：讓「整頁分析」「全文分析」的整條路（讀影像 → 呼叫 OCR → 整理結果）不用真的 OCR 也能測
+let ocrServer = null, OCR_URL = '';
+function startFakeOcr() {
+  fs.writeFileSync(path.join(tmp, 'fake_ocr.php'), `<?php
+$p = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+header('Content-Type: application/json');
+if ($p === '/blocks') echo json_encode(['width' => 40, 'height' => 60, 'seconds' => 0.1, 'blocks' => [['order' => 1, 'label' => 'Text', 'text' => '測試文字', 'bbox' => [2, 3, 30, 20]]]]);
+elseif ($p === '/ocr') echo json_encode(['text' => '框選文字', 'items' => []]);
+elseif ($p === '/analyze') echo json_encode(['articles' => [['title' => '假題名', 'column_name' => '', 'author' => '', 'author_role' => '', 'alts' => []]], 'printed_page' => '5']);
+else { http_response_code(404); echo '{}'; }
+`);
+  for (let tries = 0; tries < 20; tries++) {
+    const port = 20000 + Math.floor(Math.random() * 20000);
+    if (spawnSync(PHP, ['-r', `exit(@fsockopen("127.0.0.1", ${port}) ? 0 : 1);`]).status === 0) continue; // 已被占用
+    const child = spawn(PHP, ['-S', '127.0.0.1:' + port, path.join(tmp, 'fake_ocr.php')], { stdio: 'ignore' });
+    for (let i = 0; i < 50; i++) { // 最多等約 5 秒
+      if (spawnSync(PHP, ['-r', `exit(@fsockopen("127.0.0.1", ${port}) ? 0 : 1);`]).status === 0) { ocrServer = child; OCR_URL = 'http://127.0.0.1:' + port; return; }
+    }
+    child.kill();
+  }
+}
+if (HAS_GD && HAS_CURL) startFakeOcr();
 fs.mkdirSync(path.join(tmp, 'data'), { recursive: true });
 for (const n of ['001', '002', '003']) { fs.mkdirSync(path.join(tmp, 'img', BOOK), { recursive: true }); fs.writeFileSync(path.join(tmp, 'img', BOOK, n + '.jpg'), JPG); }
 
@@ -24,7 +51,7 @@ let seq = 0;
 function call(endpoint, post = {}, opts = {}) {
   const reqFile = path.join(tmp, `req${++seq}.json`);
   fs.writeFileSync(reqFile, JSON.stringify({ endpoint, method: opts.method || 'POST', post: opts.get ? {} : post, get: opts.get || {} }));
-  const r = spawnSync(PHP, [path.join(__dirname, 'smoke_endpoint.php'), reqFile], { encoding: 'buffer', env: { ...process.env, SMOKE_DIR: tmp } });
+  const r = spawnSync(PHP, [path.join(__dirname, 'smoke_endpoint.php'), reqFile], { encoding: 'buffer', env: { ...process.env, SMOKE_DIR: tmp, SMOKE_OCR_URL: OCR_URL } });
   const err = r.stderr.toString('utf8');
   const m = /STATUS=(\d+)/.exec(err);
   const warn = err.replace(/STATUS=\d+/, '').trim();
@@ -36,6 +63,8 @@ const enc = s => encodeURIComponent(s).replace(/[!'()*]/g, c => '%' + c.charCode
 const dataFile = name => path.join(tmp, 'data', enc(BOOK), name);
 
 let n = 0, bad = 0;
+// 少了某個條件（沒有 GD、curl，或假 OCR 服務起不來）就略過，並說明原因
+const ts = (name, ok, why, fn) => { if (ok) t(name, fn); else console.log('  - 略過：' + name + '（' + why + '）'); };
 const t = (name, fn) => { try { fn(); n++; console.log('  ✔ ' + name); } catch (e) { bad++; console.error('  ✘ ' + name + '\n    ' + e.message.split('\n')[0]); } };
 
 try {
@@ -117,6 +146,34 @@ try {
     assert.ok(fs.existsSync(path.join(tmp, 'data', enc(BOOK), 'before-restore', r.backup, 'index.json')), '還原前的備份不在');
     assert.strictEqual(call('givePageno.php', { book: BOOK, page: '002' }).body, '13', '頁碼應該保留（沒有 AI 填的）');
   });
+  const NEED = !!OCR_URL, WHY = '需要 PHP 的 GD、curl 擴充與假 OCR 服務';
+  ts('全文分析（ocrBlocks）：讀影像 → 呼叫 OCR → 存快取；快取、清單、找不到影像', NEED, WHY, () => {
+    assert.deepStrictEqual(json(call('ocrBlocks.php', { book: BOOK, action: 'cached', pages: JSON.stringify(['001']) })), { pages: {} });
+    const g = json(call('ocrBlocks.php', { book: BOOK, action: 'get', page: '001' }));
+    assert.strictEqual(g.blocks.length, 1); assert.strictEqual(g.blocks[0].text, '測試文字'); assert.deepStrictEqual([g.width, g.height], [40, 60]); assert.ok(!g.cached);
+    assert.ok(fs.existsSync(path.join(tmp, 'data', enc(BOOK), 'fulltext', '001.json')), '全文分析的快取不在預期的位置');
+    assert.strictEqual(json(call('ocrBlocks.php', { book: BOOK, action: 'get', page: '001' })).cached, true);
+    assert.deepStrictEqual(Object.keys(json(call('ocrBlocks.php', { book: BOOK, action: 'list' })).pages), ['001']);
+    const bad = call('ocrBlocks.php', { book: BOOK, action: 'get', page: '999' });
+    assert.ok(bad.status === 400 && bad.body.includes('找不到影像'), bad.status + ' ' + bad.body.slice(0, 60));
+  });
+  ts('整頁分析（analyze.php，本機 OCR）：單頁、多頁、框選；找不到影像、張數太多', NEED, WHY, () => {
+    const one = json(call('analyze.php', { book: BOOK, engine: 'local', mode: 'page', page: '001' }));
+    assert.strictEqual(one.articles[0].title, '假題名'); assert.strictEqual(one.printed_page, '5'); assert.strictEqual(one.model, '本機 OCR');
+    const many = json(call('analyze.php', { book: BOOK, engine: 'local', mode: 'batch', pages: JSON.stringify(['001', '002']) }));
+    assert.deepStrictEqual(Object.keys(many.pages), ['001', '002']); assert.strictEqual(many.pages['002'].articles[0].title, '假題名');
+    const crop = json(call('analyze.php', { book: BOOK, engine: 'local', mode: 'ocr', image: JPG.toString('base64') }));
+    assert.deepStrictEqual([crop.text, crop.model], ['框選文字', '本機 OCR']);
+    const nf = call('analyze.php', { book: BOOK, engine: 'local', mode: 'page', page: '999' });
+    assert.ok(nf.status === 400 && nf.body === '找不到影像：999', nf.status + ' ' + nf.body.slice(0, 60));
+    assert.strictEqual(call('analyze.php', { book: BOOK, engine: 'local', mode: 'batch', pages: JSON.stringify(['1','2','3','4','5','6','7','8','9']) }).status, 400);
+  });
+  ts('整頁分析（analyze.php，Gemini）：沒有金鑰、金鑰格式不對，都在連網之前就擋下', HAS_CURL, '需要 PHP 的 curl 擴充', () => {
+    const none = call('analyze.php', { book: BOOK, mode: 'page', page: '001' });
+    assert.ok(none.status === 401 && none.body.includes('尚未設定 AI 金鑰'), none.status + ' ' + none.body.slice(0, 60));
+    const badKey = call('analyze.php', { book: BOOK, mode: 'page', page: '001', api_key: 'bad key!' });
+    assert.ok(badKey.status === 400 && badKey.body.includes('金鑰格式不正確'), badKey.status + ' ' + badKey.body.slice(0, 60));
+  });
   t('錯誤碼：不能用 GET 存檔、壞的期刊名、空題名、過大的資料', () => {
     assert.strictEqual(call('saveIndex.php', {}, { method: 'GET', get: { book: BOOK } }).status, 405);
     assert.strictEqual(call('giveData.php', { book: '../x' }).status, 400);
@@ -129,6 +186,7 @@ try {
     assert.strictEqual(call('saveMeta.php', { book: BOOK, meta: 'nope' }).status, 400);
   });
 } finally {
+  if (ocrServer) ocrServer.kill();
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 console.log(bad ? `\n冒煙測試失敗（${bad} 項）` : `\n冒煙測試通過（${n} 項）`);
