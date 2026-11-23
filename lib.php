@@ -289,6 +289,12 @@ function ensure_initial($book) {
   });
 }
 
+// 全形數字 ０-９ 轉半形（其他字元不動）。全站只有這一份，前端對應的是 app.js 的 toHalfWidth()
+// （eval/tools/check-conventions.js 會檢查；兩邊的結果由 eval/tools/check-numerals.js 用同一張案例表比對）
+function to_halfwidth_digits($s) {
+  return strtr((string)$s, ['０'=>'0','１'=>'1','２'=>'2','３'=>'3','４'=>'4','５'=>'5','６'=>'6','７'=>'7','８'=>'8','９'=>'9']);
+}
+
 // ---- 印刷頁碼正規化（原本在 analyze.php；移到這裡才能被 eval/tools/check-numerals.js 單獨載入測試）----
 // 頁碼一律轉成阿拉伯數字字串：「二十一」→21、「廿三」→23、「iv」→4、「（15）」→15；沒有或看不懂就回傳空字串
 // 一張影像有兩個頁碼（左右跨頁）：「1-2」「一–二」都轉成「1-2」；兩個都要看得懂，且後者較大，否則回傳空字串
@@ -316,7 +322,7 @@ function normalize_page($s) {
 function normalize_page_one($s) {
   $s = trim((string)$s);
   if ($s === '') return '';
-  $s = strtr($s, ['０'=>'0','１'=>'1','２'=>'2','３'=>'3','４'=>'4','５'=>'5','６'=>'6','７'=>'7','８'=>'8','９'=>'9']);
+  $s = to_halfwidth_digits($s);
   $s = preg_replace('/[\s　()（）\[\]【】第頁页pP\.\-—－~～・]+/u', '', $s);
   if ($s === '') return '';
   if (preg_match('/^\d{1,4}$/', $s)) return (string)(int)$s;

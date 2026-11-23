@@ -9,7 +9,8 @@ require_once __DIR__ . '/../../lib.php';
 require_once __DIR__ . '/../../tocLocal.php';
 
 $in = json_decode((string)file_get_contents($argv[1] ?? 'php://stdin'), true);
-$out = ['page' => [], 'toc' => []];
+$out = ['page' => [], 'toc' => [], 'halfwidth' => []];
+foreach ($in['halfwidth'] ?? [] as $s) $out['halfwidth'][] = to_halfwidth_digits($s); // lib.php 的全形數字轉半形
 foreach ($in['page'] ?? [] as $s) $out['page'][] = normalize_page_one($s);
 foreach ($in['toc'] ?? [] as $s) $out['toc'][] = toc_cn_to_num($s);
 echo json_encode($out, JSON_UNESCAPED_UNICODE);

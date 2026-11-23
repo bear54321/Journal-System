@@ -74,7 +74,7 @@ function toc_local_parse($pages, $hint) {
   foreach ($pages as $items) foreach (toc_rows($items) as $l) $lines[] = $l;
   $all = implode('', $lines);
   $all = preg_replace('/\s+/u', '', $all);
-  $all = preg_replace_callback('/[０-９]/u', function ($m) { return (string)(mb_ord($m[0]) - 0xFF10); }, $all);
+  $all = to_halfwidth_digits($all);
   $res = ['ISSN' => '', '刊名' => '', '卷' => '', '期' => '', '號' => '', '年' => '', '月' => ''];
 
   // ISSN 一定要有「ISSN」字樣在前面才採用（只比對數字格式，會把年份範圍「1988-1995」之類誤當成 ISSN）

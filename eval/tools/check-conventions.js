@@ -79,6 +79,9 @@ function check() {
       }
     });
     lines.forEach((line, i) => {
+      if (!isComment(line) && /0xFF10|0xFEE0|['"]０['"]\s*=>/i.test(line)) errs.push(`${rel}:${i + 1} 自己轉全形數字。規則：全形數字轉半形只在 lib.php 的 to_halfwidth_digits() 寫一次（前端是 app.js 的 toHalfWidth()），各寫一份行為會慢慢不一致。修法：改呼叫 to_halfwidth_digits($字串)。`);
+    });
+    lines.forEach((line, i) => {
       if (!isComment(line) && /['"](index|meta|pageno|pagerec|tocmap)\.json['"]/.test(line)) {
         errs.push(`${rel}:${i + 1} 手寫了資料檔名。規則：每一期的資料檔（index、meta、pageno、pagerec、tocmap）檔名只在 lib.php 的 BOOK_FILES 寫一次；打錯檔名不會報錯，只會讀到空資料。修法：用 book_file($book, 'index') 取得路徑（鍵名是 index、meta、pageno、pagerec、tocmap）。`);
       }
@@ -97,7 +100,10 @@ function check() {
       errs.push(`${rel} 讀了使用者輸入卻沒有呼叫 clean_text()。${RULE} 修法：存檔前對每個文字欄位呼叫 clean_text()（沒有文字欄位就不用讀 $_POST）。`);
     }
   }
-  // 規則 7：PHP 的 out()／exit() 錯誤訊息要有中文（前端會直接顯示給使用者），'ok' 例外；
+  // 規則 8：全形數字轉半形只在 lib.php 的 to_halfwidth_digits()（PHP）與 app.js 的 toHalfWidth()（前端）各寫一次，
+//         其他地方呼叫它們（兩邊的結果由 eval/tools/check-numerals.js 用同一張案例表比對）。
+//
+// 規則 7：PHP 的 out()／exit() 錯誤訊息要有中文（前端會直接顯示給使用者），'ok' 例外；
 //         存檔端點的 JSON 欄位驗證用 lib.php 的 read_json_post()，不要各寫一份。
 //
 // 規則 6：影像檔的路徑與種類（img_dir、副檔名 regex、MIME 對照）只在 lib.php 處理，其他 PHP 用
@@ -111,6 +117,13 @@ function check() {
     if (!f.endsWith('.js') || f === 'app.js' || f === 'base.js') continue; // base.js 是舊版介面（jQuery），page_work/ 是獨立頁面，都不載入 app.js
     fs.readFileSync(path.join(ROOT, f), 'utf8').split(/\r?\n/).forEach((line, i) => {
       if (!isComment(line) && /\b(fetch\s*\(|XMLHttpRequest)/.test(line)) errs.push(`${f}:${i + 1} 自己呼叫了 fetch／XMLHttpRequest。規則：前端呼叫伺服器一律用 app.js 的 api()，Gemini 金鑰與錯誤處理都在那裡處理。修法：改成 await api('端點.php', { … })；要重複送同名欄位（images[]）就傳 URLSearchParams。`);
+    });
+  }
+  // 規則 8（前端）：全形數字轉半形只在 app.js 的 toHalfWidth() 寫一次
+  for (const f of fs.readdirSync(ROOT)) {
+    if (!f.endsWith('.js') || f === 'app.js') continue;
+    fs.readFileSync(path.join(ROOT, f), 'utf8').split(/\r?\n/).forEach((line, i) => {
+      if (!isComment(line) && /0xFEE0/i.test(line)) errs.push(`${f}:${i + 1} 自己轉全形數字。規則：全形數字轉半形只在 app.js 的 toHalfWidth() 寫一次，各寫一份行為會慢慢不一致。修法：改呼叫 toHalfWidth(字串)。`);
     });
   }
   return errs;

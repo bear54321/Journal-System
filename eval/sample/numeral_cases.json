@@ -39,12 +39,12 @@
     { "in": "一二", "out": "12" },
     { "in": "一二三四", "out": "1234" },
     { "in": "一二三四五", "out": null },
-    { "in": "〇", "out": "0", "outs": { "analyze_local.py": null }, "note": "analyze_local.py 把 0 當成看不懂（頁碼 0 本來就不合理）" },
-    { "in": "零", "out": "0", "outs": { "analyze_local.py": null }, "note": "同上" },
-    { "in": "兩", "out": null, "outs": { "analyze_local.py": "2" }, "note": "頁碼不接受「兩」，只有 analyze_local.py 接受" },
-    { "in": "兩百", "out": null, "outs": { "analyze_local.py": "200" }, "note": "同上" },
-    { "in": "二三十", "out": "30", "outs": { "analyze_local.py": "10" }, "note": "不合文法的輸入，各引擎算法不同，這裡只是把現況寫死" },
-    { "in": "十十", "out": "20", "outs": { "analyze_local.py": "10" }, "note": "同上" }
+    { "in": "〇", "out": "0", "outs": {"analyze_local.py": null}, "note": "analyze_local.py 把 0 當成看不懂（頁碼 0 本來就不合理）" },
+    { "in": "零", "out": "0", "outs": {"analyze_local.py": null}, "note": "同上" },
+    { "in": "兩", "out": null, "outs": {"analyze_local.py": "2"}, "note": "頁碼不接受「兩」，只有 analyze_local.py 接受" },
+    { "in": "兩百", "out": null, "outs": {"analyze_local.py": "200"}, "note": "同上" },
+    { "in": "二三十", "out": "30", "outs": {"analyze_local.py": "10"}, "note": "不合文法的輸入，各引擎算法不同，這裡只是把現況寫死" },
+    { "in": "十十", "out": "20", "outs": {"analyze_local.py": "10"}, "note": "同上" }
   ],
   "toc": [
     { "in": "一", "out": 1 },
@@ -71,5 +71,38 @@
     { "in": "12", "out": null, "note": "阿拉伯數字由呼叫端先處理" },
     { "in": "abc", "out": null },
     { "in": "", "out": null }
+  ],
+  "tqclean": [
+    { "in": ["卷", "第１２卷"], "out": "12", "note": "全形數字先轉半形" },
+    { "in": ["期", "第３期"], "out": "3" },
+    { "in": ["期", "2026年第3期（總第237期）"], "out": "3", "note": "「總第…期」是累計期數，不取" },
+    { "in": ["號", "第五號"], "out": "5" },
+    { "in": ["期", "３"], "out": "3" },
+    { "in": ["期", "第三期"], "out": "3" },
+    { "in": ["年", "２０２６年"], "out": "2026" },
+    { "in": ["年", "民國115年"], "out": "2026", "note": "民國年換算成西元" },
+    { "in": ["年", "abc"], "out": "" },
+    { "in": ["月", "１２月"], "out": "12" },
+    { "in": ["月", "4-6月"], "out": "4-6", "note": "月份範圍" },
+    { "in": ["月", "四月"], "out": "4" },
+    { "in": ["月", "十二月"], "out": "12" },
+    { "in": ["月", ""], "out": "" },
+    { "in": ["ISSN", "ISSN １００５－１５９７"], "out": "1005-1597", "note": "全形數字與全形連字號" },
+    { "in": ["ISSN", "1005-159x"], "out": "1005-159X" },
+    { "in": ["ISSN", "12345"], "out": "" },
+    { "in": ["刊名", "《齊魯 學刊》"], "out": "齊魯學刊", "note": "去書名號、中文刊名去掉空白" },
+    { "in": ["刊名", "Journal of  Test"], "out": "Journal of Test", "note": "英文刊名空白壓成一個" },
+    { "in": ["卷", "Vol.7"], "out": "7" },
+    { "in": ["號", "No.12"], "out": "12" },
+    { "in": ["卷", "Ｖｏｌ．７"], "out": "7", "note": "全形字母也能取到數字" }
+  ],
+  "halfwidth": [
+    { "in": "０１２３４５６７８９", "out": "0123456789", "note": "十個全形數字" },
+    { "in": "第１２頁", "out": "第12頁", "note": "其他字元不動" },
+    { "in": "Ａ１ｂ２", "out": "Ａ1ｂ2", "note": "全形字母不轉，只轉數字" },
+    { "in": "１２３abc", "out": "123abc" },
+    { "in": "12３", "out": "123", "note": "半形與全形混著" },
+    { "in": "一二三", "out": "一二三", "note": "中文數字不動" },
+    { "in": "", "out": "" }
   ]
 }

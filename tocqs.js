@@ -20,7 +20,7 @@ function tqNum(txt) {
 }
 // OCR 文字 → 欄位值：ISSN 取 1234-567X；卷／期／號取數字（支援「第三期」）；年取西元四位（民國年換算）；月取 1～12（或「4-6」）
 function tqClean(key, raw) {
-  let s = String(raw || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).trim();
+  let s = toHalfWidth(String(raw || '')).trim();
   // 英文刊名要保留單字之間的空白（壓成一個空白）；中文刊名和其他欄位照舊去掉所有空白
   const lat = key === '刊名' && !/\p{Script=Han}/u.test(s);
   s = lat ? s.replace(/\s+/g, ' ') : s.replace(/\s+/g, '');

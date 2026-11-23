@@ -9,6 +9,9 @@ const META_GROUPS = [
 ];
 const META_DEFAULT = { '語言': '中文', '典藏單位': '中研院近史所', '目錄顯示': '是', '數位物件前台開放權限': '是', '數位物件開放限制': '限登入/IP範圍', '前台可否下載': '是', '是否製作浮水印': '是', '線裝書': '否' };
 
+// 全形數字 ０-９ 轉半形（其他字元不動）。全站只有這一份；pages.js、tocqs.js 都用它（eval/tools/check-conventions.js 會檢查）
+const toHalfWidth = s => String(s).replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+
 /* ---------- 與後端溝通 ---------- */
 // 使用者自己的 Gemini 金鑰：只存在這個瀏覽器（localStorage），呼叫會用到 Gemini 的端點時才由 api() 帶上
 const KEY_STORE = 'journal-gemini-key';

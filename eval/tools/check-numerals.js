@@ -28,15 +28,17 @@ const TABLE = path.join(ROOT, 'eval', 'sample', 'numeral_cases.json');
 // 從瀏覽器用的 .js 取出純函式的那一段（那些檔案一載入就會碰 document，不能整個 require）
 function slice(file, from, to) {
   const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
-  const a = src.indexOf(from), b = src.indexOf(to);
+  const a = src.indexOf(from), b = a < 0 ? -1 : src.indexOf(to, a);
   if (a < 0 || b < a) throw new Error(`${file} 找不到「${from}」到「${to}」這一段（檔案結構變了？請同步修改 eval/tools/check-numerals.js 的 slice() 呼叫）`);
   return src.slice(a, b);
 }
 function loadJs() {
-  const page = vm.runInNewContext(slice('pages.js', 'const PNO_SPLIT', 'const pnoQueue') + '\n({ normalizeOnePageNo })', {});
-  const toc = vm.runInNewContext(slice('tocqs.js', 'const CN_DIGIT', '// OCR 文字 → 欄位值') + '\n({ cnToNum })', {});
+  // pages.js、tocqs.js 會用到 app.js 的 toHalfWidth（瀏覽器裡是全域變數），這裡一併取出來放進假環境
+  const half = vm.runInNewContext('(' + slice('app.js', 'const toHalfWidth =', '\n').replace('const toHalfWidth =', '').replace(/;\s*$/, '') + ')', {});
+  const page = vm.runInNewContext(slice('pages.js', 'const PNO_SPLIT', 'const pnoQueue') + '\n({ normalizeOnePageNo })', { toHalfWidth: half });
+  const toc = vm.runInNewContext(slice('tocqs.js', 'const CN_DIGIT', 'function tqClose') + '\n({ cnToNum, tqClean })', { toHalfWidth: half });
   const { pageOne } = require(path.join(ROOT, 'eval', 'lib', 'normalize.js'));
-  return { page, toc, pageOne };
+  return { page, toc, pageOne, half };
 }
 
 const isBlank = s => String(s).trim() === '';
@@ -71,9 +73,11 @@ function runAll(inputs, phpBin, notes = [], problems = []) {
     'pages.js': inputs.page.map(s => fromNullable(s, js.page.normalizeOnePageNo(s))),
     'eval/normalize.js': inputs.page.map(s => fromEmpty(s, js.pageOne(s))),
     'tocqs.js': inputs.toc.map(s => { const n = js.toc.cnToNum(s); return Number.isNaN(n) ? null : n; }),
+    'tqClean(tocqs.js)': (inputs.tqclean || []).map(([key, raw]) => js.toc.tqClean(key, raw)),
+    'toHalfWidth(app.js)': (inputs.halfwidth || []).map(s => js.half(s)),
   };
   const php = runExternal(phpBin || 'php', [path.join(ROOT, 'eval', 'tools', 'numeral_runner.php')], inputs, 'PHP（analyze/tocLocal）', notes, problems);
-  if (php) { res['analyze.php'] = php.page.map((r, i) => fromEmpty(inputs.page[i], r)); res['tocLocal.php'] = php.toc; }
+  if (php) { res['analyze.php'] = php.page.map((r, i) => fromEmpty(inputs.page[i], r)); res['tocLocal.php'] = php.toc; res['to_halfwidth_digits(lib.php)'] = php.halfwidth; }
   const py = findPython();
   if (!py) notes.push('Python（analyze_local.py）：略過（找不到 Python）');
   else {
@@ -85,15 +89,15 @@ function runAll(inputs, phpBin, notes = [], problems = []) {
 
 // analyze_local.py 的 _to_arabic 只會收到純數字／中文數字，其他輸入（羅馬數字、括號等）不在它的範圍
 const PY_DOMAIN = /^[0-9〇零一二兩三四五六七八九十百廿卅]+$/;
-const GROUPS = { page: ['pages.js', 'analyze.php', 'eval/normalize.js', 'analyze_local.py'], toc: ['tocqs.js', 'tocLocal.php'] };
+const GROUPS = { page: ['pages.js', 'analyze.php', 'eval/normalize.js', 'analyze_local.py'], toc: ['tocqs.js', 'tocLocal.php'], tqclean: ['tqClean(tocqs.js)'], halfwidth: ['toHalfWidth(app.js)', 'to_halfwidth_digits(lib.php)'] };
 
 function check(phpBin) {
   const table = JSON.parse(fs.readFileSync(TABLE, 'utf8'));
-  const inputs = { page: table.page.map(c => c.in), toc: table.toc.map(c => c.in) };
+  const inputs = { page: table.page.map(c => c.in), toc: table.toc.map(c => c.in), tqclean: (table.tqclean || []).map(c => c.in), halfwidth: (table.halfwidth || []).map(c => c.in) };
   const notes = [], errs = [];
   const res = runAll(inputs, phpBin, notes, errs);
   for (const [group, engines] of Object.entries(GROUPS)) {
-    table[group].forEach((c, i) => {
+    (table[group] || []).forEach((c, i) => {
       for (const eng of engines) {
         if (!res[eng] || (eng === 'analyze_local.py' && !PY_DOMAIN.test(c.in))) continue;
         const got = res[eng][i];
@@ -102,7 +106,7 @@ function check(phpBin) {
       }
     });
   }
-  return { errs, notes, engines: Object.keys(res), count: table.page.length + table.toc.length };
+  return { errs, notes, engines: Object.keys(res), count: table.page.length + table.toc.length + (table.tqclean || []).length + (table.halfwidth || []).length };
 }
 
 module.exports = { check, runAll };

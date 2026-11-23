@@ -87,7 +87,7 @@ const pnoFirst = s => parseInt(String(s).split('-')[0], 10);
 const pnoLast = s => parseInt(String(s).split('-').pop(), 10);
 const shiftPno = (s, d) => String(s).split('-').map(x => String(+x + d)).join('-');
 function normalizeOnePageNo(s) {
-  s = String(s || '').trim().replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[\s　()（）\[\]【】第頁页pP.\-—－~～・]+/g, '');
+  s = toHalfWidth(String(s || '').trim()).replace(/[\s　()（）\[\]【】第頁页pP.\-—－~～・]+/g, '');
   if (!s) return '';
   if (/^\d{1,4}$/.test(s)) return String(parseInt(s, 10));
   if (/^[ivxlc]{1,6}$/i.test(s)) {
@@ -535,7 +535,7 @@ function pnoField(i) {
   const inp = h('input'); inp.type = 'text'; inp.inputMode = 'text'; /* 跨頁要能輸入「1-2」 */ inp.value = p.pno || ''; inp.placeholder = '無頁碼'; inp.dataset.k = 'pno';
   const commit = () => {
     const raw = inp.value.trim(), bm = /^[\[［【]\s*([0-9０-９]+)\s*[\]］】]$/.exec(raw); // 括號頁碼「[43]」：版面沒印、依前後頁推算的，要保留括號
-    const n = bm ? '[' + parseInt(bm[1].replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)), 10) + ']' : normalizePageNo(inp.value);
+    const n = bm ? '[' + parseInt(toHalfWidth(bm[1]), 10) + ']' : normalizePageNo(inp.value);
     if (n === null) { toast('頁碼請填數字（中文數字、羅馬數字會自動換成阿拉伯數字）'); inp.value = p.pno || ''; return; }
     if (n !== (p.pno || '')) { setPno(is, p, n); if (r) { r.pnoAi = false; r.pnoAuto = false; r.pnoSuggest = ''; recSaveSoon(is); } }
     inp.value = n; lab.querySelector('.unsure-tag')?.remove(); refreshAllPno(); pvShowImage();
