@@ -3,10 +3,11 @@
 // 資料與影像都放在網站根目錄以外最理想；若不行，請用 .htaccess 擋掉 DATA_DIR
 
 // 篇目、編目、印刷頁碼的存放處（需可寫入）
-define('DATA_DIR', __DIR__ . '/data');
+// （先定義的優先：eval/tools/smoke-test.js 會在載入前改成暫時資料夾，不碰真正的 data/）
+if (!defined('DATA_DIR')) define('DATA_DIR', __DIR__ . '/data');
 
 // 影像存放處，結構：IMG_DIR/<期刊名>/<影像編號>.jpg
-define('IMG_DIR', __DIR__ . '/img');
+if (!defined('IMG_DIR')) define('IMG_DIR', __DIR__ . '/img');
 
 // 找不到影像時顯示的預設圖（對應前端 img/show.jpg）
 define('IMG_PLACEHOLDER', __DIR__ . '/img/show.jpg');

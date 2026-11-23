@@ -1,0 +1,23 @@
+<?php
+// 給 eval/tools/smoke-test.js 用：在暫時資料夾（環境變數 SMOKE_DIR）裡執行一支端點，把回應印到 stdout，狀態碼印到 stderr。
+// 用法：php smoke_endpoint.php <請求 JSON 檔>   請求：{"endpoint":"saveMeta.php","method":"POST","post":{…},"get":{…}}
+// 不會碰真正的 data/ 與 img/（DATA_DIR、IMG_DIR 在載入 config.php 之前就改指到暫時資料夾）。
+ini_set('display_errors', 'stderr');
+error_reporting(E_ALL);
+
+$root = realpath(__DIR__ . '/../..');
+$tmp = getenv('SMOKE_DIR');
+if (!$tmp || !is_dir($tmp)) { fwrite(STDERR, "SMOKE_DIR 未設定\n"); exit(2); }
+define('DATA_DIR', $tmp . '/data');
+define('IMG_DIR', $tmp . '/img');
+
+$req = json_decode((string)file_get_contents($argv[1] ?? ''), true);
+if (!is_array($req) || !preg_match('/^[A-Za-z]+\.php$/', (string)($req['endpoint'] ?? '')) || !is_file($root . '/' . $req['endpoint'])) { fwrite(STDERR, "請求不正確\n"); exit(2); }
+
+$_SERVER['REQUEST_METHOD'] = strtoupper($req['method'] ?? 'POST');
+$_GET = $req['get'] ?? [];
+$_POST = $req['post'] ?? [];
+$_REQUEST = array_merge($_GET, $_POST);
+
+register_shutdown_function(function () { fwrite(STDERR, 'STATUS=' . (http_response_code() ?: 200)); });
+require $root . '/' . $req['endpoint'];
