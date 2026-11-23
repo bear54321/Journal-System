@@ -161,6 +161,13 @@ function with_lock($dir, $fn) {
   }
 }
 
+// ---- 影像檔 ----
+// 支援的影像種類（副檔名 → MIME）：判斷哪些檔案是影像（list_images、scan_books）、回傳影像時的 Content-Type 都用這一份，
+// 不要在別處再寫一份對照表或副檔名 regex（eval/tools/check-conventions.js 會檢查）。
+const IMAGE_TYPES = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'gif' => 'image/gif', 'webp' => 'image/webp'];
+function is_image_file($name) { return isset(IMAGE_TYPES[strtolower(pathinfo($name, PATHINFO_EXTENSION))]); }
+function image_mime($path) { return IMAGE_TYPES[strtolower(pathinfo($path, PATHINFO_EXTENSION))] ?? null; }
+
 // 該期的影像檔，key = 影像編號（檔名去掉副檔名），依自然排序
 function img_dir($book) {
   // 影像資料夾可直接用期刊名（中文）命名，也接受網址編碼後的名稱
@@ -173,11 +180,30 @@ function list_images($book) {
   $found = [];
   if (is_dir($dir)) {
     foreach (scandir($dir) as $f) {
-      if (preg_match('/^(.+)\.(jpe?g|png|gif|webp)$/i', $f, $m)) $found[$m[1]] = $f;
+      if (preg_match('/^(.+)\.([^.]+)$/', $f, $m) && isset(IMAGE_TYPES[strtolower($m[2])])) $found[$m[1]] = $f;
     }
   }
   uksort($found, 'strnatcasecmp');
   return $found;
+}
+
+// 某一頁（影像編號）的影像檔路徑；沒有這一頁回傳 null。只認 list_images 掃到的檔名，使用者輸入不會直接組成路徑。
+// $images 是 list_images($book) 的結果，已經掃過就傳進來，省一次掃資料夾。
+function image_path($book, $label, $images = null) {
+  if ($images === null) $images = list_images($book);
+  return isset($images[$label]) ? img_dir($book) . DIRECTORY_SEPARATOR . $images[$label] : null;
+}
+// 同上，但找不到影像就直接回錯誤給前端
+function require_image($book, $label, $images = null) {
+  $path = image_path($book, $label, $images);
+  if ($path === null) out('找不到影像：' . $label, 400);
+  return $path;
+}
+// 讀出某一頁影像的位元組；找不到或讀不到就直接回錯誤給前端
+function read_image($book, $label, $images = null) {
+  $bytes = @file_get_contents(require_image($book, $label, $images));
+  if ($bytes === false || $bytes === '') out('讀不到影像：' . $label, 500);
+  return $bytes;
 }
 
 // 資料清單：img/ 底下依資料夾階層掃描。有影像（或沒有子資料夾）的資料夾是一筆資料；
@@ -191,7 +217,7 @@ function scan_books($dir, $prefix, &$out, $depth = 0) {
     foreach (scandir($sub) as $f) {
       if ($f[0] === '.') continue;
       if (is_dir($sub . '/' . $f)) $hasDir = true;
-      elseif (preg_match('/\.(jpe?g|png|gif|webp)$/i', $f)) $hasImg = true;
+      elseif (is_image_file($f)) $hasImg = true;
     }
     $name = rawurldecode($d); // 影像資料夾也可能是網址編碼的名稱（img_dir 兩種都接受）
     if ($hasImg || !$hasDir || $depth >= 3) $out[$prefix . $name] = true;

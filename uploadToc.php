@@ -8,7 +8,7 @@
 // 後台沒有 API，這裡依瀏覽器送出的表單請求模擬；帳密在 config.local.php（TOC_SITE_USER、TOC_SITE_PASS），只留在伺服器。
 require_once __DIR__ . '/lib.php';
 
-$TYPES = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'gif' => 'image/gif', 'webp' => 'image/webp', 'pdf' => 'application/pdf'];
+$TYPES = IMAGE_TYPES + ['pdf' => 'application/pdf']; // 影像種類用 lib.php 那一份，再加上 PDF
 $dir = __DIR__ . DIRECTORY_SEPARATOR . 'toc';
 $logPath = $dir . DIRECTORY_SEPARATOR . '.upload-log.json';
 

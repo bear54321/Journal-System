@@ -50,13 +50,13 @@ require_curl();
 $label = (string)($_POST['page'] ?? '');
 $tiles = (($_POST['tiles'] ?? '1') === '2') ? 2 : 1;
 $imgs = list_images($book);
-if ($label === '' || !isset($imgs[$label])) out('找不到影像：' . $label, 400);
+require_image($book, $label, $imgs);
 $cache = ft_cache_path($dir, $label);
 if (($_POST['force'] ?? '') !== '1' && is_file($cache)) {
   $j = read_json_file($cache, null);
   if (is_array($j) && isset($j['blocks'])) {
     if (!isset($j['refined'])) { // 舊的快取：補做一次「框太小」的修正（不用重跑 OCR），存回去
-      $raw = @file_get_contents(img_dir($book) . DIRECTORY_SEPARATOR . $imgs[$label]);
+      $raw = @file_get_contents(require_image($book, $label, $imgs));
       if ($raw !== false && $raw !== '') {
         ft_trim_loops($j['blocks']);
         $j['refined_count'] = ft_refine($j['blocks'], $raw, (int)$j['width'], (int)$j['height']); $j['refined'] = 1;
@@ -67,8 +67,7 @@ if (($_POST['force'] ?? '') !== '1' && is_file($cache)) {
   }
 }
 
-$bytes = @file_get_contents(img_dir($book) . DIRECTORY_SEPARATOR . $imgs[$label]);
-if ($bytes === false || $bytes === '') out('讀不到影像：' . $label, 500);
+$bytes = read_image($book, $label, $imgs);
 
 // 辨識一張影像（整頁或一段）：回傳 ['width','height','blocks','seconds']，座標是這張影像自己的像素
 function ft_blocks_for($bytes) {

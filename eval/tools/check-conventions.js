@@ -37,6 +37,12 @@ const CONN_RULES = [
   ['直接寫了 Gemini 網址', /generativelanguage\.googleapis\.com/, ['lib.php'], '改用 lib.php 的 gemini_call()／gemini_http()'],
   ['直接使用 OCR_LOCAL_URL', /\bOCR_LOCAL_URL\b/, ['lib.php', 'config.php', 'config.local.php', 'config.local.example.php'], '改用 lib.php 的 ocr_post()／ocr_call()'],
 ];
+// 規則 6 的限制：[說明, 比對的 regex, 修法]（lib.php 以外都不可以）
+const IMG_RULES = [
+  ['自己組影像路徑（img_dir）', /\bimg_dir\s*\(/, '用 image_path($book, $label)（找不到回 null）、require_image()（找不到直接回錯誤）或 read_image()（讀出位元組）'],
+  ['自己寫了影像的 MIME 對照', /image\/(png|gif|webp)/, '用 lib.php 的 IMAGE_TYPES，或 image_mime($path)'],
+  ['自己寫了影像副檔名的 regex', /jpe\?g\|/, '用 lib.php 的 is_image_file($name)'],
+];
 const isComment = line => /^\s*(\/\/|#|\*|\/\*)/.test(line);
 
 function check() {
@@ -57,6 +63,12 @@ function check() {
     });
     if (rel === 'lib.php') continue;
     lines.forEach((line, i) => {
+      if (isComment(line)) return;
+      for (const [what, re, fix] of IMG_RULES) {
+        if (re.test(line)) errs.push(`${rel}:${i + 1} ${what}。規則：影像檔的種類（副檔名、MIME）與路徑只在 lib.php 處理一次，別處各寫一份，改了這份就會漏掉那份。修法：${fix}。`);
+      }
+    });
+    lines.forEach((line, i) => {
       if (!isComment(line) && /['"](index|meta|pageno|pagerec|tocmap)\.json['"]/.test(line)) {
         errs.push(`${rel}:${i + 1} 手寫了資料檔名。規則：每一期的資料檔（index、meta、pageno、pagerec、tocmap）檔名只在 lib.php 的 BOOK_FILES 寫一次；打錯檔名不會報錯，只會讀到空資料。修法：用 book_file($book, 'index') 取得路徑（鍵名是 index、meta、pageno、pagerec、tocmap）。`);
       }
@@ -70,7 +82,10 @@ function check() {
       errs.push(`${rel} 讀了使用者輸入卻沒有呼叫 clean_text()。${RULE} 修法：存檔前對每個文字欄位呼叫 clean_text()（沒有文字欄位就不用讀 $_POST）。`);
     }
   }
-  // 規則 5：每一期的資料檔名（index／meta／pageno／pagerec／tocmap 的 .json）只在 lib.php 的 BOOK_FILES 寫，
+  // 規則 6：影像檔的路徑與種類（img_dir、副檔名 regex、MIME 對照）只在 lib.php 處理，其他 PHP 用
+//         image_path／require_image／read_image／is_image_file／image_mime／IMAGE_TYPES。
+//
+// 規則 5：每一期的資料檔名（index／meta／pageno／pagerec／tocmap 的 .json）只在 lib.php 的 BOOK_FILES 寫，
 //         其他 PHP 用 book_file($book, '鍵名') 取得路徑。
 //
 // 規則 4：前端呼叫伺服器只能走 app.js 的 api()

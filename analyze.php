@@ -33,9 +33,7 @@ if (($_POST['engine'] ?? '') === 'local' && in_array($_POST['mode'] ?? 'page', [
   $lout = [];
   foreach (array_values($llabels) as $lk => $l) {
     $l = (string)$l;
-    if (!isset($limgs[$l])) out('找不到影像：' . $l, 400);
-    $bytes = @file_get_contents(img_dir($lbook) . DIRECTORY_SEPARATOR . $limgs[$l]);
-    if ($bytes === false || $bytes === '') out('讀不到影像：' . $l, 500);
+    $bytes = read_image($lbook, $l, $limgs);
     $j = ocr_call($lpath . '?thread=' . $lthread . '&first=' . ((($_POST['first'] ?? '') === '1' && $lk === 0) ? '1' : '0'), $bytes, 180);
     if ($lmode === 'toc') {
       $ents = [];
@@ -82,7 +80,7 @@ if ($mode === 'batch') {
 } else {
   $labels = $mode === 'ocr' ? [] : [isset($_POST['page']) ? (string)$_POST['page'] : '']; // ocr：前端框選的小圖，不對應整張影像
 }
-foreach ($labels as $l) if (!isset($images[$l])) out('找不到影像：' . $l, 400);
+foreach ($labels as $l) require_image($book, $l, $images);
 
 // Gemini 的結果沒有「候選」：用本機 OCR（如果服務有開）重讀一次這張影像，把它讀到的標題當成候選，讓使用者可以點選替換
 function add_local_cands(&$arts, $path, $thread, $first) {
@@ -160,9 +158,7 @@ function load_image($path, $edge) {
     }
   }
   if (strlen($raw) > 6 * 1024 * 1024) out('影像太大，且伺服器沒有 GD 擴充可縮圖', 400);
-  $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
-  $types = ['png' => 'image/png', 'gif' => 'image/gif', 'webp' => 'image/webp'];
-  return [$types[$ext] ?? 'image/jpeg', $raw];
+  return [image_mime($path) ?? 'image/jpeg', $raw];
 }
 
 
@@ -288,7 +284,7 @@ function load_strip($path, $x0, $x1, $y0, $y1) {
   return ['image/jpeg', $out];
 }
 foreach ($labels as $k => $l) {
-  $imgPath = img_dir($book) . DIRECTORY_SEPARATOR . $images[$l];
+  $imgPath = require_image($book, $l, $images);
   list($mime, $bytes) = load_image($imgPath, $edge);
   if ($mode === 'batch') $parts[] = ['text' => '第 ' . ($k + 1) . ' 張影像：'];
   $parts[] = ['inline_data' => ['mime_type' => $mime, 'data' => base64_encode($bytes)]];
@@ -352,7 +348,7 @@ $clean = function (&$rows) use ($bookName) {
   unset($row);
 };
 if (isset($result['articles'])) $clean($result['articles']);
-if ($mode === 'page' && isset($result['articles'])) add_local_cands($result['articles'], img_dir($book) . DIRECTORY_SEPARATOR . $images[$labels[0]], $thread, $first);
+if ($mode === 'page' && isset($result['articles'])) add_local_cands($result['articles'], image_path($book, $labels[0], $images), $thread, $first);
 if (isset($result['entries'])) $clean($result['entries']);
 if ($mode === 'ocr') $result['text'] = trim(str_replace(["\r", "\n"], '', (string)($result['text'] ?? '')));
 if (isset($result['printed_page'])) $result['printed_page'] = ai_page($result['printed_page']);
@@ -366,7 +362,7 @@ if ($mode === 'batch') {
     $byLabel[$labels[$i]] = ['articles' => $a, 'printed_page' => ai_page($p['printed_page'] ?? ''), 'printed_raw' => (string)($p['printed_page'] ?? '')];
   }
   $kk = 0;
-  foreach ($byLabel as $lb => &$pg) { add_local_cands($pg['articles'], img_dir($book) . DIRECTORY_SEPARATOR . $images[$lb], $thread, $first && $kk === 0); $kk++; }
+  foreach ($byLabel as $lb => &$pg) { add_local_cands($pg['articles'], image_path($book, $lb, $images), $thread, $first && $kk === 0); $kk++; }
   unset($pg);
   $result = ['pages' => (object)$byLabel];
 }
