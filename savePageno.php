@@ -21,7 +21,7 @@ if (isset($_POST['data'])) {
 
 $dir = book_dir(DATA_DIR, $book);
 with_lock($dir, function () use ($dir, $book, $images, $changes) {
-  $path = $dir . DIRECTORY_SEPARATOR . 'pageno.json';
+  $path = book_file($book, 'pageno');
   $map = read_json_file($path, []);
   $order = array_flip(array_map('strval', array_keys($images)));
   foreach ($changes as $img => $pno) {

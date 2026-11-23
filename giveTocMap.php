@@ -3,5 +3,5 @@
 require_once __DIR__ . '/lib.php';
 
 $book = get_book();
-$data = read_json_file(book_dir(DATA_DIR, $book) . DIRECTORY_SEPARATOR . 'tocmap.json', []);
+$data = read_json_file(book_file($book, 'tocmap'), []);
 out($data ? json_encode(array_values($data), JSON_UNESCAPED_UNICODE) : '[]');

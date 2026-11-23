@@ -76,6 +76,10 @@ try {
     assert.strictEqual(call('givePageno.php', { book: BOOK, page: '999' }).body, '');
     assert.ok(fs.existsSync(dataFile('pageno.json')), 'pageno.json 不在預期的位置');
   });
+  t('修改頁碼頁面（page_work）：讀得到存好的頁碼', () => {
+    const r = call('page_work/index.php', {}, { method: 'GET', get: { no: BOOK } });
+    assert.strictEqual(r.status, 200); assert.ok(r.body.includes('value="13"'), '頁面上找不到 002 的頁碼 13');
+  });
   t('頁碼：不存在的影像編號、含 < 的值', () => {
     assert.strictEqual(call('savePageno.php', { book: BOOK, page: '999', pageno: '1' }).status, 400);
     call('savePageno.php', { book: BOOK, page: '001', pageno: '1<2' });
@@ -95,10 +99,23 @@ try {
     assert.deepStrictEqual(json(call('giveTocMap.php', { book: BOOK })), [{ tocPage: '3', section: '欄＜目', title: '篇' }]);
     assert.ok(fs.existsSync(dataFile('tocmap.json')), 'tocmap.json 不在預期的位置');
   });
-  t('還原：第一次 AI 分析前的狀態可以記下與還原', () => {
-    // restoreInitial 需要先有最初狀態；這裡只確認端點在沒有最初狀態時不會當掉
-    const r = call('restoreInitial.php', { book: BOOK, info: '1' });
-    assert.ok([200, 400, 404].includes(r.status), '意外的狀態碼 ' + r.status + '：' + r.body.slice(0, 80));
+  t('最初狀態：沒記下前不能還原；記下後可還原，還原前會備份目前狀態', () => {
+    assert.deepStrictEqual(json(call('restoreInitial.php', { book: BOOK, info: '1' })), { exists: false });
+    assert.strictEqual(call('restoreInitial.php', { book: BOOK }).status, 404);
+    // 這一期已有逐頁核對資料 → 屬於「舊資料」（legacy），最初狀態取 history 裡最早的篇目備份
+    assert.strictEqual(call('@ensure_initial', { book: BOOK }).body, 'ok');
+    const info = json(call('restoreInitial.php', { book: BOOK, info: '1' }));
+    assert.deepStrictEqual([info.exists, info.legacy], [true, true]);
+    const ini = path.join(tmp, 'data', enc(BOOK), 'initial');
+    assert.deepStrictEqual(fs.readdirSync(ini).sort(), ['index.json', 'info.json', 'pageno.json']);
+    call('saveIndex.php', { book: BOOK, tmpData: JSON.stringify({ n1: { title: '丙', pid: 'start' } }) });
+    const r = json(call('restoreInitial.php', { book: BOOK }));
+    assert.strictEqual(r.ok, 1);
+    assert.strictEqual(json(call('giveData.php', { book: BOOK })).n1.title, '甲＜b＞題', '應該回到最早的篇目備份');
+    assert.strictEqual(call('givePageRec.php', { book: BOOK }).body, '{}', '最初狀態沒有逐頁核對資料，還原後應該清空');
+    assert.strictEqual(call('giveTocMap.php', { book: BOOK }).body, '[]');
+    assert.ok(fs.existsSync(path.join(tmp, 'data', enc(BOOK), 'before-restore', r.backup, 'index.json')), '還原前的備份不在');
+    assert.strictEqual(call('givePageno.php', { book: BOOK, page: '002' }).body, '13', '頁碼應該保留（沒有 AI 填的）');
   });
   t('錯誤碼：不能用 GET 存檔、壞的期刊名、空題名、過大的資料', () => {
     assert.strictEqual(call('saveIndex.php', {}, { method: 'GET', get: { book: BOOK } }).status, 405);

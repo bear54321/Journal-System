@@ -12,7 +12,14 @@ define('DATA_DIR', $tmp . '/data');
 define('IMG_DIR', $tmp . '/img');
 
 $req = json_decode((string)file_get_contents($argv[1] ?? ''), true);
-if (!is_array($req) || !preg_match('/^[A-Za-z]+\.php$/', (string)($req['endpoint'] ?? '')) || !is_file($root . '/' . $req['endpoint'])) { fwrite(STDERR, "請求不正確\n"); exit(2); }
+if (is_array($req) && ($req['endpoint'] ?? '') === '@ensure_initial') { // 不是端點，是 lib.php 的函式（analyze.php 第一次分析時才會呼叫，這裡直接呼叫來測）
+  $_REQUEST = $_POST = $req['post'] ?? [];
+  require $root . '/lib.php';
+  ensure_initial(get_book());
+  echo 'ok';
+  exit;
+}
+if (!is_array($req) || !preg_match('/^(page_work\/)?[A-Za-z]+\.php$/', (string)($req['endpoint'] ?? '')) || !is_file($root . '/' . $req['endpoint'])) { fwrite(STDERR, "請求不正確\n"); exit(2); }
 
 $_SERVER['REQUEST_METHOD'] = strtoupper($req['method'] ?? 'POST');
 $_GET = $req['get'] ?? [];

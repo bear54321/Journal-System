@@ -7,7 +7,7 @@ require_once __DIR__ . '/lib.php';
 
 $book = get_book();
 $page = isset($_REQUEST['page']) ? (string)$_REQUEST['page'] : '';
-$map = read_json_file(book_dir(DATA_DIR, $book) . DIRECTORY_SEPARATOR . 'pageno.json', []);
+$map = read_json_file(book_file($book, 'pageno'), []);
 
 if ($page === 'all') {
   out($map ? json_encode($map, JSON_UNESCAPED_UNICODE) : '');

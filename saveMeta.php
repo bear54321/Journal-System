@@ -12,7 +12,7 @@ const META_FIELDS = [
 
 require_post();
 $book = get_book();
-$path = book_dir(DATA_DIR, $book) . DIRECTORY_SEPARATOR . 'meta.json';
+$path = book_file($book, 'meta');
 
 if (($_POST['action'] ?? '') === 'get') {
   $meta = read_json_file($path, []);

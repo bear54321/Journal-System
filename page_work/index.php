@@ -8,7 +8,7 @@ if ($book === '' || preg_match('/[\x00-\x1f\\\\]/', $book) || strpos($book, '..'
   exit('bad book');
 }
 $images = array_map('strval', array_keys(list_images($book)));
-$map = read_json_file(book_dir(DATA_DIR, $book) . DIRECTORY_SEPARATOR . 'pageno.json', []);
+$map = read_json_file(book_file($book, 'pageno'), []);
 $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); };
 ?><!DOCTYPE html>
 <html lang="zh-Hant">

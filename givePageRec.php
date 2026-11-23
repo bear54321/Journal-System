@@ -3,5 +3,5 @@
 require_once __DIR__ . '/lib.php';
 
 $book = get_book();
-$data = read_json_file(book_dir(DATA_DIR, $book) . DIRECTORY_SEPARATOR . 'pagerec.json', []);
+$data = read_json_file(book_file($book, 'pagerec'), []);
 out($data ? json_encode($data, JSON_UNESCAPED_UNICODE) : '{}');

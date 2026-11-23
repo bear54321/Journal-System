@@ -57,6 +57,11 @@ function check() {
     });
     if (rel === 'lib.php') continue;
     lines.forEach((line, i) => {
+      if (!isComment(line) && /['"](index|meta|pageno|pagerec|tocmap)\.json['"]/.test(line)) {
+        errs.push(`${rel}:${i + 1} 手寫了資料檔名。規則：每一期的資料檔（index、meta、pageno、pagerec、tocmap）檔名只在 lib.php 的 BOOK_FILES 寫一次；打錯檔名不會報錯，只會讀到空資料。修法：用 book_file($book, 'index') 取得路徑（鍵名是 index、meta、pageno、pagerec、tocmap）。`);
+      }
+    });
+    lines.forEach((line, i) => {
       if (/str_replace\(\s*\[\s*['"]</.test(line) || /\bstrip_tags\s*\(/.test(line)) {
         errs.push(`${rel}:${i + 1} 自己處理了 < >。${RULE} 修法：改呼叫 clean_text()。`);
       }
@@ -65,7 +70,10 @@ function check() {
       errs.push(`${rel} 讀了使用者輸入卻沒有呼叫 clean_text()。${RULE} 修法：存檔前對每個文字欄位呼叫 clean_text()（沒有文字欄位就不用讀 $_POST）。`);
     }
   }
-  // 規則 4：前端呼叫伺服器只能走 app.js 的 api()
+  // 規則 5：每一期的資料檔名（index／meta／pageno／pagerec／tocmap 的 .json）只在 lib.php 的 BOOK_FILES 寫，
+//         其他 PHP 用 book_file($book, '鍵名') 取得路徑。
+//
+// 規則 4：前端呼叫伺服器只能走 app.js 的 api()
   for (const f of fs.readdirSync(ROOT)) {
     if (!f.endsWith('.js') || f === 'app.js' || f === 'base.js') continue; // base.js 是舊版介面（jQuery），page_work/ 是獨立頁面，都不載入 app.js
     fs.readFileSync(path.join(ROOT, f), 'utf8').split(/\r?\n/).forEach((line, i) => {

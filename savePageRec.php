@@ -49,7 +49,7 @@ foreach ($in as $label => $r) {
 }
 
 $dir = book_dir(DATA_DIR, $book);
-with_lock($dir, function () use ($dir, $out) {
-  write_json_file($dir . DIRECTORY_SEPARATOR . 'pagerec.json', $out);
+with_lock($dir, function () use ($book, $dir, $out) {
+  write_json_file(book_file($book, 'pagerec'), $out);
 });
 out('ok');

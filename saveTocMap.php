@@ -18,5 +18,5 @@ foreach ($in as $e) {
   $out[] = ['tocPage' => clean_str($e['tocPage'] ?? ''), 'section' => $section, 'title' => $title];
 }
 $dir = book_dir(DATA_DIR, $book);
-with_lock($dir, function () use ($dir, $out) { write_json_file($dir . DIRECTORY_SEPARATOR . 'tocmap.json', $out); });
+with_lock($dir, function () use ($book, $dir, $out) { write_json_file(book_file($book, 'tocmap'), $out); });
 out('ok');

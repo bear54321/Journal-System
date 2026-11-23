@@ -105,6 +105,20 @@ function book_dir($base, $book) {
   return rtrim($base, '/\\') . DIRECTORY_SEPARATOR . rawurlencode($book);
 }
 
+// 每一期的資料檔（data/<網址編碼的期刊名>/ 底下）：檔名只在這裡寫，其他地方用 book_file($book, 'index') 取得路徑。
+// 打錯檔名不會報錯（read_json_file 找不到檔就回預設值，看起來像這一期沒資料），所以不要在別處手寫檔名
+// （eval/tools/check-conventions.js 會檢查）。要新增資料檔，先加在這裡。
+const BOOK_FILES = [
+  'index'   => 'index.json',   // 篇目
+  'meta'    => 'meta.json',    // 載體編目
+  'pageno'  => 'pageno.json',  // 印刷頁碼
+  'pagerec' => 'pagerec.json', // 逐頁核對
+  'tocmap'  => 'tocmap.json',  // 目錄對照
+];
+function book_file($book, $key) {
+  return book_dir(DATA_DIR, $book) . DIRECTORY_SEPARATOR . BOOK_FILES[$key];
+}
+
 function ensure_dir($dir) {
   if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) out('cannot create dir', 500);
 }
@@ -212,26 +226,26 @@ function section_subnum($book) {
 // 第一次用 AI 分析這一期時（analyze.php）自動記下，存在 data/<期>/initial/。之後可用 restoreInitial.php 一鍵還原。
 // 舊資料（這個功能加入前就已經分析過）沒有真正的最初狀態，改用推測的：逐頁核對資料視為「未分析」、
 // 頁碼移除 AI 填的（逐頁核對資料裡標為 AI 辨識／自動接續的頁）、篇目回到最早的備份版本（沒有備份就維持現況）。
-const INITIAL_FILES = ['index.json', 'pageno.json', 'pagerec.json', 'tocmap.json'];
+const INITIAL_FILES = [BOOK_FILES['index'], BOOK_FILES['pageno'], BOOK_FILES['pagerec'], BOOK_FILES['tocmap']];
 function initial_dir($book) { return book_dir(DATA_DIR, $book) . DIRECTORY_SEPARATOR . 'initial'; }
 function ensure_initial($book) {
   $dir = book_dir(DATA_DIR, $book); $ini = initial_dir($book);
   if (is_file($ini . DIRECTORY_SEPARATOR . 'info.json')) return;
-  with_lock($dir, function () use ($dir, $ini) {
+  with_lock($dir, function () use ($book, $dir, $ini) {
     if (is_file($ini . DIRECTORY_SEPARATOR . 'info.json')) return;
     ensure_dir($ini);
     $S = DIRECTORY_SEPARATOR;
-    $legacy = is_file($dir . $S . 'pagerec.json');
-    $rec = $legacy ? read_json_file($dir . $S . 'pagerec.json', []) : [];
-    if (is_file($dir . $S . 'pageno.json')) {
-      $map = read_json_file($dir . $S . 'pageno.json', []);
+    $legacy = is_file(book_file($book, 'pagerec'));
+    $rec = $legacy ? read_json_file(book_file($book, 'pagerec'), []) : [];
+    if (is_file(book_file($book, 'pageno'))) {
+      $map = read_json_file(book_file($book, 'pageno'), []);
       if ($legacy) foreach ($rec as $label => $r) if (is_array($r) && (!empty($r['pnoAi']) || !empty($r['pnoAuto']))) unset($map[$label]);
-      write_json_file($ini . $S . 'pageno.json', $map);
+      write_json_file($ini . $S . BOOK_FILES['pageno'], $map);
     }
-    if (is_file($dir . $S . 'index.json')) {
-      $src = $dir . $S . 'index.json';
+    if (is_file(book_file($book, 'index'))) {
+      $src = book_file($book, 'index');
       if ($legacy) { $h = glob($dir . $S . 'history' . $S . 'index-*.json') ?: []; sort($h); if ($h) $src = $h[0]; }
-      copy($src, $ini . $S . 'index.json');
+      copy($src, $ini . $S . BOOK_FILES['index']);
     }
     write_json_file($ini . $S . 'info.json', ['created' => date('Y-m-d H:i'), 'legacy' => $legacy]);
   });

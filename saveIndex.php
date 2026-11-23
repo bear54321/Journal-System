@@ -39,8 +39,8 @@ foreach ($in as $uid => $node) {
 }
 
 $dir = book_dir(DATA_DIR, $book);
-with_lock($dir, function () use ($dir, $out) {
-  $path = $dir . DIRECTORY_SEPARATOR . 'index.json';
+with_lock($dir, function () use ($dir, $book, $out) {
+  $path = book_file($book, 'index');
   if (INDEX_HISTORY_KEEP > 0 && is_file($path)) {
     $hist = $dir . DIRECTORY_SEPARATOR . 'history';
     ensure_dir($hist);
