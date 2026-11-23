@@ -27,7 +27,7 @@ with_lock($dir, function () use ($dir, $book, $images, $changes) {
   foreach ($changes as $img => $pno) {
     $img = (string)$img;
     if (!isset($order[$img])) out('unknown page: ' . $img, 400);
-    $pno = trim(strip_tags((string)$pno));
+    $pno = trim(clean_text($pno));
     if ($pno === '') unset($map[$img]);
     else $map[$img] = [$img, $book, $order[$img] + 1, $pno];
   }

@@ -311,9 +311,9 @@ async function tocFindIssn() {
     const txt = await r.text(); if (!r.ok) throw new Error(txt || r.status);
     const d = parse(txt, { items: [] }), items = (d.items || []).filter(x => x.issn);
     if (!items.length) { toast(d.items && d.items.length ? '後台有這本期刊，但沒有登錄 ISSN' : '後台找不到「' + name + '」：請確認刊名（後台用繁體），或直接輸入 ISSN'); return false; }
-    if (items.length === 1) { tocSetIssn(items[0]); return true; }
+    if (items.length === 1) { tocSetIssn(items[0]); if (d.note) showNotice(d.note); return true; } // 改用最佳比對時，說明採用了哪一本與相似度
     items.forEach(it => { const b2 = make('button', 'btn', it.title + '・' + it.issn); b2.type = 'button'; b2.onclick = () => tocSetIssn(it); cands.append(b2); });
-    cands.hidden = false; toast('後台有 ' + items.length + ' 本符合，請選一本');
+    cands.hidden = false; toast(d.note || ('後台有 ' + items.length + ' 本符合，請選一本'));
     return false;
   } catch (e) { toast('查詢 ISSN 失敗：' + e.message); return false; }
   finally { btn.disabled = false; btn.textContent = '查詢'; }
@@ -384,7 +384,8 @@ $('tocAi').onclick = async () => {
     else { const k = getUserKey(); if (k) body.append('api_key', k); }
     const r = await fetch('analyzeToc.php', { method: 'POST', body });
     const txt = await r.text(); if (!r.ok) throw new Error(txt || r.status);
-    const a = parse(txt, {}), filled = [];
+    const a = parse(txt, null), filled = [];
+    if (!a || typeof a !== 'object') throw new Error('伺服器回應不是正確的結果（可能執行逾時）：' + String(txt).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120));
     Object.keys(TM).forEach(key => {
       const v = (a[key] || '').trim(); if (!v || !(key in a)) return;
       const el = $(TM[key]); if (el.tagName === 'SELECT') return;

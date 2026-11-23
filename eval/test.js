@@ -70,4 +70,9 @@ t('作者角色：多位作者逐位比對', () => {
   const none = scoreImage({ book: 'b', image: '3', articles: [{ title: '乙', author: '', role: '', column: '', ad: '否', page: '1' }] }, { page: '1', articles: [{ title: '乙', author: '', author_role: '', column_name: '', is_ad: false }] });
   assert.strictEqual(none.fields['作者角色'], 'blank_ok');
 });
+t('慣例：clean_text、對外連線入口、腳本編碼與換行', () => {
+  const cc = require('./tools/check-conventions');
+  const errs = cc.check().concat(cc.checkScripts());
+  assert.strictEqual(errs.length, 0, '\n    ' + errs.join('\n    '));
+});
 console.log(process.exitCode ? '\n有測試失敗' : `\n全部通過（${n} 項）`);

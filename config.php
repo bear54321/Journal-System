@@ -40,3 +40,6 @@ if (!defined('TOC_SITE_PASS')) define('TOC_SITE_PASS', '');
 // 「狀態」下拉選單的選項（值 => 顯示文字）。值必須和後台 <option value> 一致（2026-11-10 從後台頁面讀出，1～7）；選「請選擇」會送空白。
 if (!defined('TOC_STATUS_OPTIONS')) define('TOC_STATUS_OPTIONS', [1 => '停刊', 2 => '出版社拖刊', 3 => '尚未到刊', 4 => '無法取得', 5 => '缺刊到館', 6 => '該刊出版社延遲出刊', 7 => '電子期刊已出版']);
 if (!defined('OCR_LOCAL_URL')) define('OCR_LOCAL_URL', 'http://127.0.0.1:8765');
+// 「本機 OCR」引擎在畫面上顯示的名稱。改用主機上的 Chandra 服務（ocr/chandra_server.py，經 SSH 隧道）時，
+// 在 config.local.php 設 OCR_LOCAL_URL 為隧道位址（例如 http://127.0.0.1:8766），並把這個設成 'Chandra OCR（地端 GPU）'
+if (!defined('OCR_LOCAL_LABEL')) define('OCR_LOCAL_LABEL', '本機 OCR');

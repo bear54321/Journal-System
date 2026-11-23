@@ -28,6 +28,12 @@ if exist "%~dp0ocr\python\python.exe" (
   echo [Note] ocr\python not found - local OCR is off. Run ocr\install-ocr.bat to set it up.
 )
 
+rem Chandra OCR tunnel (optional): starts only when the key file exists, so no password prompt pops up.
+rem See ocr\deploy\README.txt for the one-time setup. Safe to ignore if you do not use the GPU host.
+if exist "%USERPROFILE%\.ssh\id_ed25519_chandra_leo" if exist "%~dp0ocr\start-chandra-tunnel.bat" (
+  start "Chandra Tunnel" /min cmd /c "%~dp0ocr\start-chandra-tunnel.bat"
+)
+
 echo Journal system: http://localhost:8080/index.php
 echo Close this window to stop the server.
 start "" http://localhost:8080/index.php

@@ -12,6 +12,7 @@ $books = list_books();
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="ui.css?v=42">
 <link rel="stylesheet" href="theme.css?v=14">
+<link rel="stylesheet" href="fulltext.css?v=4">
 <script src="theme.js?v=1"></script>
 </head>
 <body>
@@ -26,6 +27,7 @@ $books = list_books();
       <button class="sb-item" type="button" data-m="pages" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6.5l1.5 1.5 2.5-3M3.5 12.5L5 14l2.5-3M3.5 18.5L5 20l2.5-3"/></svg><span>逐頁核對</span></button>
       <button class="sb-item" type="button" data-m="catalog" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6v4H4zM14 11h6v4h-6zM14 17h6v4h-6z"/><path d="M7 9v10h7M7 13h7"/></svg><span>篇目目錄</span></button>
       <button class="sb-item" type="button" data-m="toc" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg><span>期刊目次</span></button>
+      <button class="sb-item" type="button" data-m="fulltext" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 8h10M7 12h6M7 16h8"/></svg><span>全文分析</span></button>
     </nav>
     <div class="sb-label">工具</div>
     <nav class="sb-nav" aria-label="工具">
@@ -47,7 +49,7 @@ $books = list_books();
     <header class="page-head">
       <button class="btn icon-only menu-toggle" id="menuToggle" type="button" aria-label="開啟選單" aria-controls="sidebar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
       <div class="ph-title">
-        <h1 class="t-pages">逐頁核對</h1><h1 class="t-catalog">篇目目錄</h1><h1 class="t-toc">期刊目次</h1>
+        <h1 class="t-pages">逐頁核對</h1><h1 class="t-catalog">篇目目錄</h1><h1 class="t-toc">期刊目次</h1><h1 class="t-fulltext">全文分析</h1>
       </div>
       <span class="spacer"></span>
       <div class="head-actions">
@@ -129,6 +131,38 @@ $books = list_books();
         <div class="actions"><button class="btn primary" type="submit" id="tmSave">儲存</button></div>
       </form>
       <div class="toc-table" id="tocTable"></div>
+    </div>
+  </section>
+  <section class="ft-view" id="viewFull" aria-label="全文分析">
+    <div class="ft-bar">
+      <label>影像 <select id="ftPage"></select></label>
+      <button class="btn" type="button" id="ftPrev">‹ 上一頁</button>
+      <button class="btn" type="button" id="ftNext">下一頁 ›</button>
+      <select id="ftTiles" title="整頁辨識：整張影像一次辨識（較快）。上下分段：影像切成上下兩段各辨識一次再合併，用在上下兩層排版、整頁辨識時框的位置跑掉的頁面。"><option value="1">整頁辨識</option><option value="2">上下分段</option></select>
+      <button class="btn primary" type="button" id="ftRun" title="用 OCR 分析這一頁：抓出全文，並把分割出的各區塊框選起來">全文分析</button>
+      <button class="btn" type="button" id="ftRerun" title="重新辨識這一頁，並覆蓋已存的結果">重新分析</button>
+      <button class="btn" type="button" id="ftAll" title="依序分析這一期還沒分析的頁（可隨時停止，已完成的不會重跑）">分析整期</button>
+      <button class="btn" type="button" id="ftStop" hidden>停止</button>
+      <span class="spacer"></span>
+      <span class="ft-info" id="ftInfo" aria-live="polite"></span>
+    </div>
+    <div class="ft-main">
+      <div class="ft-stage" id="ftStage">
+        <div class="ft-scroll" id="ftScroll"><div class="ft-canvas" id="ftCanvas"><img id="ftImg" alt="" draggable="false"><div class="ft-boxes" id="ftBoxes"></div></div></div>
+        <div class="ft-legend" id="ftLegend"></div>
+        <div class="ft-zoom"><button type="button" id="ftOut" aria-label="縮小">−</button><button type="button" id="ftFit">符合寬度</button><button type="button" id="ftIn" aria-label="放大">＋</button></div>
+      </div>
+      <div class="ft-side">
+        <div class="ft-tabs" id="ftTabs"><button type="button" data-t="blocks" aria-pressed="true">區塊</button><button type="button" data-t="text" aria-pressed="false">全文</button></div>
+        <div class="ft-tools">
+          <label><input type="checkbox" id="ftSkipHead" checked> 全文不含頁眉頁腳</label>
+          <button class="btn" type="button" id="ftCopy">複製本頁</button>
+          <button class="btn" type="button" id="ftExport">匯出本頁</button>
+          <button class="btn" type="button" id="ftExportAll">匯出整期</button>
+        </div>
+        <div class="ft-blocks" id="ftBlocks"></div>
+        <textarea class="ft-text" id="ftText" readonly hidden aria-label="這一頁的全文"></textarea>
+      </div>
     </div>
   </section>
   <main class="work">
@@ -279,5 +313,6 @@ $books = list_books();
 <script src="app.js?v=24"></script>
 <script src="pages.js?v=50"></script>
 <script src="tocqs.js?v=6"></script>
-<script src="toc.js?v=16"></script>
+<script src="toc.js?v=18"></script>
+<script src="fulltext.js?v=4"></script>
 </body></html>

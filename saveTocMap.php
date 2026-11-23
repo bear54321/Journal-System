@@ -9,10 +9,7 @@ if ($raw === '' || strlen($raw) > INDEX_MAX_BYTES) out('bad data', 400);
 $in = json_decode($raw, true);
 if (!is_array($in) || count($in) > 3000) out('bad data', 400);
 
-function clean_str($v) {
-  if (!is_scalar($v)) return '';
-  return mb_substr(str_replace(['<', '>'], ['＜', '＞'], preg_replace('/[\x00-\x08\x0b\x0c\x0e-\x1f]/', '', (string)$v)), 0, 200);
-}
+function clean_str($v) { return mb_substr(clean_text($v), 0, 200); }
 $out = [];
 foreach ($in as $e) {
   if (!is_array($e)) continue;

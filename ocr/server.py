@@ -1,5 +1,6 @@
 # 本機 OCR 服務（RapidOCR + PP-OCR 模型，全部在本機執行，不連網、不耗 API 額度）
 #   POST /ocr   body = 圖片位元組（JPEG/PNG）  → {"text": "...", "items": [{"text":..., "score":..., "box":[x,y,w,h]}]}
+#   POST /chars[?thread=1] body = 圖片位元組   → {"lines": [{"text","x","y","w","h","chars":[{"c","x","y","w","h","conf"}]}]}（逐字座標，原圖像素）
 #   GET  /ping                                 → ok
 # 只監聽 127.0.0.1。由 start.bat 啟動，也可雙擊 ocr\啟動OCR.bat。
 import json
@@ -18,7 +19,13 @@ PORT = int(os.environ.get("OCR_PORT", sys.argv[1] if len(sys.argv) > 1 else "876
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # 內嵌版 Python 預設不會把腳本所在資料夾放進模組搜尋路徑
 import analyze_local  # noqa: E402
-from rapidocr import RapidOCR, OCRVersion  # noqa: E402
+import tess_engine  # noqa: E402
+
+# 辨識引擎：預設用 Tesseract（ocr/tesseract/，Google／開源，全程本機）。RapidOCR（PP-OCR，百度）已停用；
+# 只有設環境變數 OCR_ENGINE=rapidocr 才會載入（保留作對照用，不建議使用）。
+USE_RAPID = os.environ.get("OCR_ENGINE", "tesseract").lower() == "rapidocr"
+if USE_RAPID:
+    from rapidocr import RapidOCR, OCRVersion  # noqa: E402
 
 # 偵測／辨識模型：優先用 ocr/models/ 裡的 PP-OCRv6 medium（比內建的 small 準，尤其是小字的作者名；每頁約 13～18 秒，框選一小塊則很快）。
 # 檔案不在、載入失敗，或設環境變數 OCR_MODEL=small，就退回 RapidOCR 內建的 small（行為和以前完全一樣）。
@@ -26,6 +33,9 @@ MODELS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
 
 
 def make_engine():
+    if not USE_RAPID:
+        print("OCR 引擎：Tesseract（RapidOCR 已停用）", flush=True)
+        return None
     det, rec, dic = (os.path.join(MODELS, "PP-OCRv6_medium_" + n) for n in ("det.onnx", "rec.onnx", "dict.txt"))
     if os.environ.get("OCR_MODEL", "medium").lower() != "small" and all(os.path.isfile(p) for p in (det, rec, dic)):
         try:
@@ -45,6 +55,11 @@ LOCK = threading.Lock()  # onnxruntime session 一次只處理一張，簡單且
 
 def run_engine(img, **kw):
     # RapidOCR 會記住上一次呼叫的 use_det／use_rec 設定，所以每次都明確指定，避免「只辨識不偵測」的呼叫影響後面的整頁辨識
+    if not USE_RAPID:
+        vertical = kw.pop("vertical", False)
+        with LOCK:
+            return tess_engine.run(img, vertical=vertical, single_line=(kw.get("use_det") is False))
+    kw.pop("vertical", None)
     kw.setdefault("use_det", True)
     kw.setdefault("use_cls", True)
     kw.setdefault("use_rec", True)
@@ -188,7 +203,7 @@ def analyze_bytes(data, thread, first=False):
     if k < 1.0:
         img = cv2.resize(img, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
         h, w = img.shape[:2]
-    items = run_engine(img)
+    items = run_engine(img, vertical=thread)
     res = analyze_local.analyze(items, w, h, thread, first)
     res = build_candidates(img, items, res)
     if thread and not res.get("printed_page"):
@@ -210,7 +225,22 @@ def toc_bytes(data, thread):
     if k < 1.0:
         img = cv2.resize(img, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
         h, w = img.shape[:2]
-    return analyze_local.toc(run_engine(img), w, h, thread)
+    return analyze_local.toc(run_engine(img, vertical=thread), w, h, thread)
+
+
+def chars_bytes(data, vertical=False):
+    """逐字座標：{"lines":[{"text","x","y","w","h","chars":[{"c","x","y","w","h","conf"}]}]}，座標是原圖像素。
+    不縮放、不補白邊，所以座標可以直接對回原圖（/ocr 的 prepare() 會補白邊，座標會位移）。"""
+    img = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError("無法解讀圖片")
+    with LOCK:
+        lines = tess_engine.run_chars(img, vertical=vertical)
+    total = sum(len(l["chars"]) for l in lines)
+    good = sum(1 for l in lines for c in l["chars"] if c["ok"])
+    # valid_ratio：有效字框佔比。Tesseract 在部分頁面會回 0 寬度的框（已標成 ok=false、座標 null），呼叫端應先看這個值
+    return {"lines": lines, "width": img.shape[1], "height": img.shape[0],
+            "valid_ratio": round(good / total, 3) if total else 0.0}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -229,14 +259,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
-        if u.path not in ("/ocr", "/analyze", "/toc"):
+        if u.path not in ("/ocr", "/analyze", "/toc", "/chars"):
             return self._send(404, json.dumps({"error": "not found"}))
         try:
             n = int(self.headers.get("Content-Length", "0"))
             if n <= 0 or n > 40 * 1024 * 1024:
                 raise ValueError("圖片大小不正確")
             data = self.rfile.read(n)
-            if u.path == "/toc":
+            if u.path == "/chars":
+                vertical = parse_qs(u.query).get("thread", parse_qs(u.query).get("vertical", ["0"]))[0] == "1"
+                self._send(200, json.dumps(chars_bytes(data, vertical), ensure_ascii=False))
+            elif u.path == "/toc":
                 thread = parse_qs(u.query).get("thread", ["0"])[0] == "1"
                 self._send(200, json.dumps(toc_bytes(data, thread), ensure_ascii=False))
             elif u.path == "/analyze":

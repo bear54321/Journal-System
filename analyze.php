@@ -12,26 +12,16 @@ set_time_limit(300); // Gemini 回應可能要數十秒，預設的 30 秒會被
 
 // 框選辨識（本機 OCR）：把裁好的小圖轉給本機 OCR 服務（ocr/server.py），不需要 Gemini 金鑰，也不耗 API 額度
 if (($_POST['mode'] ?? '') === 'ocr') { // 框選辨識一律走本機 OCR
-  if (!function_exists('curl_init')) out('PHP 沒有啟用 curl 擴充', 500);
+  require_curl();
   $raw = base64_decode((string)($_POST['image'] ?? ''), true);
   if ($raw === false || $raw === '' || strlen($raw) > 6 * 1024 * 1024) out('框選的影像無法使用', 400);
-  // 服務剛啟動時模型還在載入（約 10 秒）：連不上就等一下再試，最多約 10 秒
-  for ($try = 0; $try < 5; $try++) {
-    $ch = curl_init(OCR_LOCAL_URL . '/ocr');
-    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $raw, CURLOPT_HTTPHEADER => ['Content-Type: application/octet-stream'], CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 90]);
-    $resp = curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE); curl_close($ch);
-    if ($resp !== false && $code !== 0) break;
-    sleep(2);
-  }
-  if ($resp === false || $code === 0) out('本機 OCR 服務沒有啟動：請用 start.bat 啟動系統，或雙擊 ocr 資料夾裡的「啟動OCR.bat」。', 502);
-  $j = json_decode($resp, true);
-  if ($code !== 200 || !is_array($j)) out('本機 OCR 失敗：' . mb_substr((string)($j['error'] ?? $resp), 0, 200), 502);
-  out_json(['text' => trim(str_replace(["\r", "\n"], '', (string)($j['text'] ?? ''))), 'model' => '本機 OCR']);
+  $j = ocr_call('/ocr', $raw, 90); // 服務剛啟動時模型還在載入：ocr_call 會連不上就等一下再試
+  out_json(['text' => trim(str_replace(["\r", "\n"], '', (string)($j['text'] ?? ''))), 'model' => OCR_LOCAL_LABEL]);
 }
 
 // 整頁分析（本機 OCR）：mode=page / batch + engine=local。用 ocr/server.py 的規則式分析，不需要 Gemini 金鑰
 if (($_POST['engine'] ?? '') === 'local' && in_array($_POST['mode'] ?? 'page', ['page', 'batch', 'toc'], true)) {
-  if (!function_exists('curl_init')) out('PHP 沒有啟用 curl 擴充', 500);
+  require_curl();
   $lbook = get_book();
   ensure_initial($lbook); // 第一次 AI 分析前，先記下這一期的最初狀態（可用「還原本期到最初狀態」回復）
   $limgs = list_images($lbook);
@@ -46,21 +36,11 @@ if (($_POST['engine'] ?? '') === 'local' && in_array($_POST['mode'] ?? 'page', [
     if (!isset($limgs[$l])) out('找不到影像：' . $l, 400);
     $bytes = @file_get_contents(img_dir($lbook) . DIRECTORY_SEPARATOR . $limgs[$l]);
     if ($bytes === false || $bytes === '') out('讀不到影像：' . $l, 500);
-    $resp = false; $code = 0;
-    for ($try = 0; $try < 5; $try++) { // 服務剛啟動時模型還在載入：連不上就等一下再試
-      $ch = curl_init(OCR_LOCAL_URL . $lpath . '?thread=' . $lthread . '&first=' . ((($_POST['first'] ?? '') === '1' && $lk === 0) ? '1' : '0'));
-      curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $bytes, CURLOPT_HTTPHEADER => ['Content-Type: application/octet-stream'], CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 180]);
-      $resp = curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE); curl_close($ch);
-      if ($resp !== false && $code !== 0) break;
-      sleep(2);
-    }
-    if ($resp === false || $code === 0) out('本機 OCR 服務沒有啟動：請用 start.bat 啟動系統，或雙擊 ocr 資料夾裡的「start-ocr.bat」。', 502);
-    $j = json_decode($resp, true);
-    if ($code !== 200 || !is_array($j)) out('本機 OCR 失敗：' . mb_substr((string)($j['error'] ?? $resp), 0, 200), 502);
+    $j = ocr_call($lpath . '?thread=' . $lthread . '&first=' . ((($_POST['first'] ?? '') === '1' && $lk === 0) ? '1' : '0'), $bytes, 180);
     if ($lmode === 'toc') {
       $ents = [];
       foreach (($j['entries'] ?? []) as $e) $ents[] = ['title' => (string)($e['title'] ?? ''), 'column_name' => '', 'author' => '', 'author_role' => '', 'is_ad' => false, 'page' => (string)($e['page'] ?? ''), 'level' => (int)($e['level'] ?? 0)];
-      out_json(['entries' => $ents, 'model' => '本機 OCR']);
+      out_json(['entries' => $ents, 'model' => OCR_LOCAL_LABEL]);
     }
     $arts = [];
     foreach (($j['articles'] ?? []) as $a) {
@@ -68,25 +48,21 @@ if (($_POST['engine'] ?? '') === 'local' && in_array($_POST['mode'] ?? 'page', [
     }
     $lout[$l] = ['articles' => $arts, 'printed_page' => ai_page($j['printed_page'] ?? ''), 'printed_raw' => (string)($j['printed_page'] ?? '')];
   }
-  if ($lmode === 'page') { $one = $lout[(string)$llabels[0]]; unset($one['printed_raw']); $one['model'] = '本機 OCR'; out_json($one); }
-  out_json(['pages' => (object)$lout, 'model' => '本機 OCR']);
+  if ($lmode === 'page') { $one = $lout[(string)$llabels[0]]; unset($one['printed_raw']); $one['model'] = OCR_LOCAL_LABEL; out_json($one); }
+  out_json(['pages' => (object)$lout, 'model' => OCR_LOCAL_LABEL]);
 }
 // 金鑰：使用者在前端「AI 設定」輸入的優先（額度各自計算），沒有才用伺服器 config.local.php 裡的預設金鑰
-$apiKey = trim((string)($_POST['api_key'] ?? ''));
-if ($apiKey !== '' && !preg_match('/^[A-Za-z0-9_.\-]{20,200}$/', $apiKey)) out('金鑰格式不正確，請重新貼上。', 400);
-if ($apiKey === '') $apiKey = GEMINI_API_KEY;
+$apiKey = gemini_key();
+if ($apiKey === null) out('金鑰格式不正確，請重新貼上。', 400);
 if ($apiKey === '') out('尚未設定 AI 金鑰：請按右上角「AI 設定」輸入您自己的 Gemini API 金鑰。', 401);
-if (!function_exists('curl_init')) out('PHP 沒有啟用 curl 擴充', 500);
+require_curl();
 
 // 測試金鑰：只查詢模型清單，不會消耗生成額度
 if (($_POST['mode'] ?? '') === 'test') {
-  $ch = curl_init('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1');
-  curl_setopt_array($ch, [CURLOPT_HTTPHEADER => ['x-goog-api-key: ' . $apiKey], CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 15, CURLOPT_TIMEOUT => 30]
-    + (is_file(__DIR__ . '/php/cacert.pem') ? [CURLOPT_CAINFO => __DIR__ . '/php/cacert.pem'] : []));
-  $resp = curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE); $err = curl_error($ch); curl_close($ch);
-  if ($resp === false) out('無法連線到 Google：' . $err, 502);
+  list($code, $j, $err) = gemini_http('models?pageSize=1', $apiKey, null, 30);
+  if ($j === null && $err !== '') out('無法連線到 Google：' . $err, 502);
   if ($code === 200) out('ok');
-  $m = json_decode($resp, true)['error']['message'] ?? ('HTTP ' . $code);
+  $m = $j['error']['message'] ?? ('HTTP ' . $code);
   out((in_array($code, [400, 401, 403], true) ? '金鑰無效或沒有權限：' : 'Google 回應錯誤：') . mb_substr($m, 0, 200), 400);
 }
 
@@ -115,9 +91,7 @@ function add_local_cands(&$arts, $path, $thread, $first) {
   if ($title === '') return;
   $bytes = @file_get_contents($path);
   if ($bytes === false || $bytes === '') return;
-  $ch = curl_init(OCR_LOCAL_URL . '/analyze?thread=' . ($thread ? '1' : '0') . '&first=' . ($first ? '1' : '0'));
-  curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $bytes, CURLOPT_HTTPHEADER => ['Content-Type: application/octet-stream'], CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 1, CURLOPT_TIMEOUT => 60]);
-  $resp = curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE); curl_close($ch);
+  list($resp, $code) = ocr_post('/analyze?thread=' . ($thread ? '1' : '0') . '&first=' . ($first ? '1' : '0'), $bytes, 60, 1, 1); // 服務沒開就略過，不等
   if ($resp === false || $code !== 200) return;
   $j = json_decode($resp, true);
   if (!is_array($j)) return;
@@ -147,61 +121,6 @@ function add_local_cands(&$arts, $path, $thread, $first) {
   $arts[0]['diff'] = array_slice($diff, 0, 8);
 }
 
-// 頁碼一律轉成阿拉伯數字字串：「二十一」→21、「廿三」→23、「iv」→4、「（15）」→15；沒有或看不懂就回傳空字串
-// 一張影像有兩個頁碼（左右跨頁）：「1-2」「一–二」都轉成「1-2」；兩個都要看得懂，且後者較大，否則回傳空字串
-// AI 回傳的頁碼 → 單一頁碼：同一張影像若有兩個頁碼（例如左右跨頁印著 2484 和 2485，或回傳「2484-2485」「2484、2485」），只取數字較小的那一個
-function ai_page($s) {
-  $s = trim((string)$s);
-  if ($s === '') return '';
-  $best = '';
-  foreach (preg_split('#[\s,，、;；/|\-–—－~～至]+#u', $s, -1, PREG_SPLIT_NO_EMPTY) as $p) {
-    $n = normalize_page_one($p);
-    if ($n !== '' && ($best === '' || (int)$n < (int)$best)) $best = $n;
-  }
-  return $best;
-}
-function normalize_page($s) {
-  $s = trim((string)$s);
-  $parts = preg_split('/\s*[-–—－~～至]\s*/u', $s);
-  if (count($parts) === 2 && trim($parts[0]) !== '' && trim($parts[1]) !== '') {
-    $a = normalize_page_one($parts[0]); $b = normalize_page_one($parts[1]);
-    if ($a === '' || $b === '') return '';
-    return (int)$b > (int)$a ? $a . '-' . $b : ($a === $b ? $a : '');
-  }
-  return normalize_page_one($s);
-}
-function normalize_page_one($s) {
-  $s = trim((string)$s);
-  if ($s === '') return '';
-  $s = strtr($s, ['０'=>'0','１'=>'1','２'=>'2','３'=>'3','４'=>'4','５'=>'5','６'=>'6','７'=>'7','８'=>'8','９'=>'9']);
-  $s = preg_replace('/[\s　()（）\[\]【】第頁页pP\.\-—－~～・]+/u', '', $s);
-  if ($s === '') return '';
-  if (preg_match('/^\d{1,4}$/', $s)) return (string)(int)$s;
-  if (preg_match('/^[ivxlc]{1,6}$/i', $s)) {
-    $v = ['i' => 1, 'v' => 5, 'x' => 10, 'l' => 50, 'c' => 100]; $n = 0; $s = strtolower($s); $len = strlen($s);
-    for ($k = 0; $k < $len; $k++) { $a = $v[$s[$k]]; $b = $k + 1 < $len ? $v[$s[$k + 1]] : 0; $n += $a < $b ? -$a : $a; }
-    return $n > 0 ? (string)$n : '';
-  }
-  if (preg_match('/^[〇零一二三四五六七八九十百廿卅]+$/u', $s)) {
-    $d = ['〇'=>0,'零'=>0,'一'=>1,'二'=>2,'三'=>3,'四'=>4,'五'=>5,'六'=>6,'七'=>7,'八'=>8,'九'=>9];
-    $chars = preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY);
-    if (!preg_match('/[十百廿卅]/u', $s)) { // 逐位數字，如「二〇」「一二」
-      $str = ''; foreach ($chars as $c) $str .= $d[$c];
-      return strlen($str) <= 4 ? (string)(int)$str : '';
-    }
-    $total = 0; $cur = 0;
-    foreach ($chars as $c) {
-      if (isset($d[$c])) { $cur = $d[$c]; }
-      elseif ($c === '廿') { $total += 20; $cur = 0; }
-      elseif ($c === '卅') { $total += 30; $cur = 0; }
-      elseif ($c === '十') { $total += ($cur ?: 1) * 10; $cur = 0; }
-      elseif ($c === '百') { $total += ($cur ?: 1) * 100; $cur = 0; }
-    }
-    $total += $cur;
-    return $total > 0 ? (string)$total : '';
-  }
-  return '';
-}
 // php.ini 的容量寫法（128M、1G、-1）轉成位元組；-1 代表不限制，回傳 0
 function php_ini_bytes($v) {
   $v = trim((string)$v);
@@ -383,23 +302,6 @@ foreach ($labels as $k => $l) {
 
 $gen = ['responseMimeType' => 'application/json', 'responseSchema' => $schema, 'temperature' => 0.1, 'thinkingConfig' => ['thinkingLevel' => ($mode === 'pageno' ? 'high' : 'low')]];
 
-function call_model($model, $body, $key) {
-  $ch = curl_init('https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent');
-  curl_setopt_array($ch, [
-    CURLOPT_POST => true,
-    CURLOPT_POSTFIELDS => json_encode($body),
-    CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'x-goog-api-key: ' . $key],
-    CURLOPT_RETURNTRANSFER => true,
-    CURLOPT_CONNECTTIMEOUT => 15,
-    CURLOPT_TIMEOUT => 200,
-  ] + (is_file(__DIR__ . '/php/cacert.pem') ? [CURLOPT_CAINFO => __DIR__ . '/php/cacert.pem'] : []));
-  $resp = curl_exec($ch);
-  $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-  $err = curl_error($ch);
-  curl_close($ch);
-  return [$code, $resp === false ? null : json_decode($resp, true), $err];
-}
-
 // 依序試每個模型：額度用完(429)或模型不可用(404)就換下一個；忙碌(503)等一下重試
 $models = (isset($_POST['model']) && in_array($_POST['model'], GEMINI_MODELS, true)) ? [$_POST['model']] : GEMINI_MODELS; // model 參數只能指定清單內的模型（測試與比較用）
 $quota = []; $lastErr = '';
@@ -407,7 +309,7 @@ $data = null; $usedModel = '';
 foreach ($models as $model) {
   $g = $gen;
   for ($try = 0; $try < 3; $try++) {
-    list($code, $json, $err) = call_model($model, ['contents' => [['parts' => $parts]], 'generationConfig' => $g], $apiKey);
+    list($code, $json, $err) = gemini_call($model, ['contents' => [['parts' => $parts]], 'generationConfig' => $g], $apiKey, 200);
     if ($code === 400 && isset($g['thinkingConfig']) && stripos($json['error']['message'] ?? '', 'think') !== false) { unset($g['thinkingConfig']); continue; }
     if ($code === 503) { sleep(3 * ($try + 1)); continue; }
     break;

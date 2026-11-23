@@ -1,0 +1,18 @@
+[Unit]
+Description=Chandra OCR HTTP service for the journal cataloguing system (listens on 127.0.0.1 only)
+After=default.target
+
+[Service]
+# 目錄與 Python 環境依主機實際位置調整（%h = 這個帳號的家目錄）
+WorkingDirectory=%h/python_work/journal_test
+ExecStart=%h/python_work/chandra-env/bin/python chandra_server.py --port 8766 --lazy --idle-unload 10
+Environment=PYTHONUNBUFFERED=1
+# 若要完全不連 Hugging Face（先確認模型快取完整、測過可以載入再取消註解）：
+# Environment=HF_HUB_OFFLINE=1
+Restart=on-failure
+RestartSec=15
+# 讓出 CPU 給主機的其他工作
+Nice=10
+
+[Install]
+WantedBy=default.target

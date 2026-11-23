@@ -18,8 +18,7 @@ function site_call($url, $post = null, $ajax = false) {
     CURLOPT_COOKIEJAR => $jar, CURLOPT_COOKIEFILE => $jar, CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/157.0.0.0 Safari/537.36',
   ]);
   if ($post !== null) { curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, $post); }
-  $cainfo = __DIR__ . '/php/cacert.pem';
-  if (is_file($cainfo)) curl_setopt($ch, CURLOPT_CAINFO, $cainfo);
+  curl_setopt_array($ch, curl_tls_opts());
   $body = curl_exec($ch);
   $err = curl_error($ch); $eff = (string)curl_getinfo($ch, CURLINFO_EFFECTIVE_URL); $http = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
   curl_close($ch);
@@ -52,18 +51,13 @@ function search_journals($title) {
 
 // 簡體刊名 → 繁體（只在後台查不到時才用；要 AI 金鑰，沒有就略過）
 function to_traditional($title) {
-  $key = trim((string)($_POST['api_key'] ?? ''));
-  if ($key !== '' && !preg_match('/^[A-Za-z0-9_.\-]{20,200}$/', $key)) return '';
-  if ($key === '') $key = GEMINI_API_KEY;
-  if ($key === '') return '';
+  $key = gemini_key();
+  if ($key === null || $key === '') return '';
   $body = ['contents' => [['parts' => [['text' => "把下列期刊名稱轉成台灣慣用的繁體中文，只回答轉換後的名稱，不要加任何說明或標點：\n" . $title]]]], 'generationConfig' => ['temperature' => 0]];
   foreach (GEMINI_MODELS as $model) {
-    $ch = curl_init('https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent');
-    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($body), CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'x-goog-api-key: ' . $key],
-      CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 40] + (is_file(__DIR__ . '/php/cacert.pem') ? [CURLOPT_CAINFO => __DIR__ . '/php/cacert.pem'] : []));
-    $resp = curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE); curl_close($ch);
-    if ($code !== 200 || $resp === false) continue;
-    $j = json_decode($resp, true); $t = '';
+    list($code, $j) = gemini_call($model, $body, $key, 40, 10);
+    if ($code !== 200 || $j === null) continue;
+    $t = '';
     foreach (($j['candidates'][0]['content']['parts'] ?? []) as $p) if (isset($p['text']) && empty($p['thought'])) $t .= $p['text'];
     $t = trim(preg_replace('/[\s《》「」]+/u', '', $t));
     if ($t !== '' && mb_strlen($t) <= 80) return $t;

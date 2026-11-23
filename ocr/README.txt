@@ -1,6 +1,7 @@
 本機 OCR（框選圖片文字用，不連網、不耗 API 額度）
 ====================================================
-- 引擎：RapidOCR（onnxruntime）＋ PP-OCR 模型，隨附可攜式 Python，放在 ocr/python/。
+- 引擎：Tesseract 5（Google／開源，ocr/tesseract/，語言包：繁中、簡中、直排繁中、英文、俄文），隨附可攜式 Python，放在 ocr/python/。
+  RapidOCR（PP-OCR，百度）已停用；只有啟動前設環境變數 OCR_ENGINE=rapidocr 才會載入，不建議使用。
 - 啟動：start.bat 會自動一併啟動（視窗標題 Local OCR，最小化）；也可雙擊 ocr/start-ocr.bat。
 - 停止：stop.bat，或關閉 Local OCR 視窗。
 - 換電腦：整個資料夾（含 ocr/python）複製過去，雙擊 start.bat 即可，不需要另外安裝 Python。

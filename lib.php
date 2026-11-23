@@ -19,6 +19,74 @@ function require_post() {
   if ($_SERVER['REQUEST_METHOD'] !== 'POST') out('POST only', 405);
 }
 
+// 使用者輸入的文字一律經過這裡再存檔：前端會把部分文字當 HTML 插入，所以把 < > 換成全形，並去掉控制字元。
+// 所有 save*.php 都要用（eval/tools/check-conventions.js 會檢查，node eval/test.js 會執行它）。
+function clean_text($v) {
+  if (!is_scalar($v)) return '';
+  return str_replace(['<', '>'], ['＜', '＞'], preg_replace('/[\x00-\x08\x0b\x0c\x0e-\x1f]/', '', (string)$v));
+}
+
+// ---- 對外連線的入口：eval/tools/check-conventions.js 會檢查，curl_init 只能出現在這裡（OCR、Gemini）和 tocsite.php（圖書館後台）----
+function require_curl() {
+  if (!function_exists('curl_init')) out('PHP 沒有啟用 curl 擴充', 500);
+}
+
+// HTTPS 憑證：隨附的可攜式 PHP 沒有系統憑證，改用 php/cacert.pem 驗證
+function curl_tls_opts() {
+  $f = __DIR__ . '/php/cacert.pem';
+  return is_file($f) ? [CURLOPT_CAINFO => $f] : [];
+}
+
+// 本機 OCR 服務（OCR_LOCAL_URL）：把影像位元組 POST 過去，回傳 [回應內文或 false, HTTP 狀態碼]。
+// 連不上（服務或隧道剛啟動、模型還在載入）就等 2 秒再試，最多 $tries 次。
+function ocr_post($path, $bytes, $timeout, $tries = 5, $connectTimeout = 3) {
+  $resp = false; $code = 0;
+  if (!function_exists('curl_init')) return [false, 0];
+  for ($try = 0; $try < $tries; $try++) {
+    $ch = curl_init(OCR_LOCAL_URL . $path);
+    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $bytes, CURLOPT_HTTPHEADER => ['Content-Type: application/octet-stream'],
+      CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => $connectTimeout, CURLOPT_TIMEOUT => $timeout]);
+    $resp = curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE); curl_close($ch);
+    if ($resp !== false && $code !== 0) break;
+    if ($try + 1 < $tries) sleep(2);
+  }
+  return [$resp, $code];
+}
+
+// ocr_post 的常用流程：服務沒啟動或回應不是 200 就直接回錯誤給前端；成功回傳解碼後的陣列
+function ocr_call($path, $bytes, $timeout) {
+  list($resp, $code) = ocr_post($path, $bytes, $timeout);
+  if ($resp === false || $code === 0) out('本機 OCR 服務沒有啟動：請用 start.bat 啟動系統，或雙擊 ocr 資料夾裡的「start-ocr.bat」。', 502);
+  $j = json_decode($resp, true);
+  if ($code !== 200 || !is_array($j)) out('本機 OCR 失敗：' . mb_substr((string)($j['error'] ?? $resp), 0, 200), 502);
+  return $j;
+}
+
+// 這次要用的 Gemini 金鑰：使用者在前端「AI 設定」輸入的優先（額度各自計算），沒有才用 config.local.php 的預設。
+// 回傳 null＝使用者給的金鑰格式不對；回傳 ''＝都沒有金鑰
+function gemini_key() {
+  $k = trim((string)($_POST['api_key'] ?? ''));
+  if ($k !== '' && !preg_match('/^[A-Za-z0-9_.\-]{20,200}$/', $k)) return null;
+  return $k !== '' ? $k : GEMINI_API_KEY;
+}
+
+// Gemini API 的唯一出口。$body 是 null 就用 GET（例如查模型清單），否則 POST JSON。
+// 回傳 [HTTP 狀態碼, 解碼後的 JSON（連線失敗或不是 JSON 時為 null）, 連線錯誤訊息]
+function gemini_http($path, $key, $body, $timeout, $connectTimeout = 15) {
+  $ch = curl_init('https://generativelanguage.googleapis.com/v1beta/' . $path);
+  $opts = [CURLOPT_HTTPHEADER => ['x-goog-api-key: ' . $key], CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => $connectTimeout, CURLOPT_TIMEOUT => $timeout];
+  if ($body !== null) { $opts[CURLOPT_POST] = true; $opts[CURLOPT_POSTFIELDS] = json_encode($body); $opts[CURLOPT_HTTPHEADER][] = 'Content-Type: application/json'; }
+  curl_setopt_array($ch, $opts + curl_tls_opts());
+  $resp = curl_exec($ch);
+  $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+  $err = curl_error($ch);
+  curl_close($ch);
+  return [$code, $resp === false ? null : json_decode($resp, true), $err];
+}
+function gemini_call($model, $body, $key, $timeout, $connectTimeout = 15) {
+  return gemini_http('models/' . rawurlencode($model) . ':generateContent', $key, $body, $timeout, $connectTimeout);
+}
+
 // 期刊名如「海外黨務通訊 v.18 no.09x10」，只擋會跳出目錄或含控制字元的值
 function get_book($key = 'book') {
   $book = isset($_REQUEST[$key]) ? trim((string)$_REQUEST[$key]) : '';
@@ -167,4 +235,61 @@ function ensure_initial($book) {
     }
     write_json_file($ini . $S . 'info.json', ['created' => date('Y-m-d H:i'), 'legacy' => $legacy]);
   });
+}
+
+// ---- 印刷頁碼正規化（原本在 analyze.php；移到這裡才能被 eval/tools/check-numerals.js 單獨載入測試）----
+// 頁碼一律轉成阿拉伯數字字串：「二十一」→21、「廿三」→23、「iv」→4、「（15）」→15；沒有或看不懂就回傳空字串
+// 一張影像有兩個頁碼（左右跨頁）：「1-2」「一–二」都轉成「1-2」；兩個都要看得懂，且後者較大，否則回傳空字串
+// AI 回傳的頁碼 → 單一頁碼：同一張影像若有兩個頁碼（例如左右跨頁印著 2484 和 2485，或回傳「2484-2485」「2484、2485」），只取數字較小的那一個
+function ai_page($s) {
+  $s = trim((string)$s);
+  if ($s === '') return '';
+  $best = '';
+  foreach (preg_split('#[\s,，、;；/|\-–—－~～至]+#u', $s, -1, PREG_SPLIT_NO_EMPTY) as $p) {
+    $n = normalize_page_one($p);
+    if ($n !== '' && ($best === '' || (int)$n < (int)$best)) $best = $n;
+  }
+  return $best;
+}
+function normalize_page($s) {
+  $s = trim((string)$s);
+  $parts = preg_split('/\s*[-–—－~～至]\s*/u', $s);
+  if (count($parts) === 2 && trim($parts[0]) !== '' && trim($parts[1]) !== '') {
+    $a = normalize_page_one($parts[0]); $b = normalize_page_one($parts[1]);
+    if ($a === '' || $b === '') return '';
+    return (int)$b > (int)$a ? $a . '-' . $b : ($a === $b ? $a : '');
+  }
+  return normalize_page_one($s);
+}
+function normalize_page_one($s) {
+  $s = trim((string)$s);
+  if ($s === '') return '';
+  $s = strtr($s, ['０'=>'0','１'=>'1','２'=>'2','３'=>'3','４'=>'4','５'=>'5','６'=>'6','７'=>'7','８'=>'8','９'=>'9']);
+  $s = preg_replace('/[\s　()（）\[\]【】第頁页pP\.\-—－~～・]+/u', '', $s);
+  if ($s === '') return '';
+  if (preg_match('/^\d{1,4}$/', $s)) return (string)(int)$s;
+  if (preg_match('/^[ivxlc]{1,6}$/i', $s)) {
+    $v = ['i' => 1, 'v' => 5, 'x' => 10, 'l' => 50, 'c' => 100]; $n = 0; $s = strtolower($s); $len = strlen($s);
+    for ($k = 0; $k < $len; $k++) { $a = $v[$s[$k]]; $b = $k + 1 < $len ? $v[$s[$k + 1]] : 0; $n += $a < $b ? -$a : $a; }
+    return $n > 0 ? (string)$n : '';
+  }
+  if (preg_match('/^[〇零一二三四五六七八九十百廿卅]+$/u', $s)) {
+    $d = ['〇'=>0,'零'=>0,'一'=>1,'二'=>2,'三'=>3,'四'=>4,'五'=>5,'六'=>6,'七'=>7,'八'=>8,'九'=>9];
+    $chars = preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY);
+    if (!preg_match('/[十百廿卅]/u', $s)) { // 逐位數字，如「二〇」「一二」
+      $str = ''; foreach ($chars as $c) $str .= $d[$c];
+      return strlen($str) <= 4 ? (string)(int)$str : '';
+    }
+    $total = 0; $cur = 0;
+    foreach ($chars as $c) {
+      if (isset($d[$c])) { $cur = $d[$c]; }
+      elseif ($c === '廿') { $total += 20; $cur = 0; }
+      elseif ($c === '卅') { $total += 30; $cur = 0; }
+      elseif ($c === '十') { $total += ($cur ?: 1) * 10; $cur = 0; }
+      elseif ($c === '百') { $total += ($cur ?: 1) * 100; $cur = 0; }
+    }
+    $total += $cur;
+    return $total > 0 ? (string)$total : '';
+  }
+  return '';
 }

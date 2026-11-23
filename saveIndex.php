@@ -10,12 +10,6 @@ if ($raw === '' || strlen($raw) > INDEX_MAX_BYTES) out('bad tmpData', 400);
 $in = json_decode($raw, true);
 if (!is_array($in) || count($in) > 5000) out('bad tmpData', 400);
 
-// 前端會把內容當 HTML 插入，這裡把 < > 換成全形，不留下可執行的標籤
-function clean_text($v) {
-  if (!is_scalar($v)) return '';
-  return str_replace(['<', '>'], ['＜', '＞'], preg_replace('/[\x00-\x08\x0b\x0c\x0e-\x1f]/', '', (string)$v));
-}
-
 $out = [];
 foreach ($in as $uid => $node) {
   $uid = (string)$uid;

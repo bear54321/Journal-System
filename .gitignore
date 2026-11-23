@@ -33,3 +33,8 @@ z/
 
 # 期刊目次檔案與欄位資料（機構資料）
 toc/*
+
+# OCR 模型與 Tesseract 執行檔（共約 370 MB，可由 ocr/README.txt 重建）、所有 OCR 記錄檔：不要提交
+ocr/models/
+ocr/tesseract/
+ocr/*.log

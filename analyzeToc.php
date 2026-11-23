@@ -3,8 +3,9 @@
 // 回傳 {ISSN, 卷, 期, 號, 年, 月, 刊名, model}；印刷上沒有的欄位回空字串。結果只是草稿，由前端填入表單，人工核對後才儲存。
 require_once __DIR__ . '/lib.php';
 require_post();
+set_time_limit(300); // 本機 OCR 讀整頁文字很多的目錄頁可能要數十秒，加上後台比對；php.ini 預設 30 秒會被中斷（回傳的就不是 JSON）
 
-if (!function_exists('curl_init')) out('PHP 沒有啟用 curl 擴充', 500);
+require_curl();
 
 $imgs = $_POST['images'] ?? [];
 if (!is_array($imgs) || !$imgs || count($imgs) > 3) out('請提供 1～3 張影像', 400);
@@ -22,14 +23,13 @@ if (($_POST['engine'] ?? '') === 'local') {
   $res = toc_local_parse($pages, $hint);
   $res['model'] = '本機 OCR';
   require_once __DIR__ . '/tocmatch.php';
-  toc_apply_journal_match($res); // 刊名常錯一兩個字：和後台期刊清單比對，校正成正式刊名（並帶出 ISSN）
+  toc_apply_journal_match($res, $hint, toc_top_text($pages)); // 刊名常錯一兩個字：和後台期刊清單比對，校正成正式刊名（並帶出 ISSN）
   if (!empty($_POST['debug'])) $res['rows'] = array_map('toc_rows', $pages); // 除錯：OCR 讀到的每一列文字（依頁）
   out_json($res);
 }
 
-$apiKey = trim((string)($_POST['api_key'] ?? ''));
-if ($apiKey !== '' && !preg_match('/^[A-Za-z0-9_.\-]{20,200}$/', $apiKey)) out('金鑰格式不正確，請重新貼上。', 400);
-if ($apiKey === '') $apiKey = GEMINI_API_KEY;
+$apiKey = gemini_key();
+if ($apiKey === null) out('金鑰格式不正確，請重新貼上。', 400);
 if ($apiKey === '') out('尚未設定 AI 金鑰：請按左側「AI 設定」輸入您自己的 Gemini API 金鑰。', 401);
 
 $prompt = "這是一份期刊的封面或目錄頁影像（可能是簡體或繁體中文）。請讀出下列資料，只填影像上實際印出來的內容；看不到就回空字串，不要推測、不要編造。\n"
@@ -55,25 +55,11 @@ $schema = ['type' => 'OBJECT', 'properties' => ['ISSN' => $str, '刊名' => $str
   'required' => ['ISSN', '刊名', '卷', '期', '號', '年', '月']];
 $gen = ['responseMimeType' => 'application/json', 'responseSchema' => $schema, 'temperature' => 0.1];
 
-function call_model_toc($model, $body, $key) {
-  $ch = curl_init('https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent');
-  curl_setopt_array($ch, [
-    CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($body),
-    CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'x-goog-api-key: ' . $key],
-    CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 15, CURLOPT_TIMEOUT => 120,
-  ] + (is_file(__DIR__ . '/php/cacert.pem') ? [CURLOPT_CAINFO => __DIR__ . '/php/cacert.pem'] : []));
-  $resp = curl_exec($ch);
-  $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-  $err = curl_error($ch);
-  curl_close($ch);
-  return [$code, $resp === false ? null : json_decode($resp, true), $err];
-}
-
 // 依序試每個模型：額度用完(429)或模型不可用(404)換下一個；忙碌(503)等一下重試
 $data = null; $used = ''; $quota = 0; $lastErr = '';
 foreach (GEMINI_MODELS as $model) {
   for ($try = 0; $try < 3; $try++) {
-    list($code, $json, $err) = call_model_toc($model, ['contents' => [['parts' => $parts]], 'generationConfig' => $gen], $apiKey);
+    list($code, $json, $err) = gemini_call($model, ['contents' => [['parts' => $parts]], 'generationConfig' => $gen], $apiKey, 120);
     if ($code === 503) { sleep(3 * ($try + 1)); continue; }
     break;
   }
@@ -95,9 +81,9 @@ $r = json_decode($text, true);
 if (!is_array($r)) out('Gemini 沒有回傳可讀的結果', 502);
 
 $res = [];
-foreach (['ISSN', '刊名', '卷', '期', '號', '年', '月'] as $k) $res[$k] = str_replace(['<', '>'], ['＜', '＞'], trim((string)($r[$k] ?? '')));
+foreach (['ISSN', '刊名', '卷', '期', '號', '年', '月'] as $k) $res[$k] = clean_text(trim((string)($r[$k] ?? '')));
 if ($res['ISSN'] !== '' && !preg_match('/^\d{4}-\d{3}[\dXx]$/', $res['ISSN'])) $res['ISSN'] = ''; // 格式不對就不填，避免填入錯誤的 ISSN
 $res['model'] = $used;
 require_once __DIR__ . '/tocmatch.php';
-toc_apply_journal_match($res); // 刊名和後台期刊清單比對，校正成正式刊名（簡體會轉繁體；並帶出 ISSN）
+toc_apply_journal_match($res, $hint); // 刊名和後台期刊清單比對，校正成正式刊名（簡體會轉繁體；並帶出 ISSN）
 out_json($res);

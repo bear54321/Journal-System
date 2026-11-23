@@ -1,0 +1,4 @@
+# 換行規則：.bat 一律 CRLF（cmd.exe 讀 LF 會誤判、迴圈或中斷）；上傳到 Linux 主機的 .sh 與 .service 一律 LF
+*.bat text eol=crlf
+*.sh text eol=lf
+*.service text eol=lf

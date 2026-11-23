@@ -75,7 +75,7 @@ if ($action === 'savemeta') {
   $in = json_decode((string)($_POST['meta'] ?? ''), true);
   if (!is_array($in)) out('bad meta', 400);
   $m = $allMeta[$name] ?? [];
-  foreach (TOC_META_FIELDS as $k) if (isset($in[$k]) && is_scalar($in[$k])) $m[$k] = str_replace(['<', '>'], ['＜', '＞'], trim((string)$in[$k]));
+  foreach (TOC_META_FIELDS as $k) if (isset($in[$k]) && is_scalar($in[$k])) $m[$k] = clean_text(trim((string)$in[$k]));
   $now = date('Y-m-d H:i:s');
   if (empty($m['建立時間'])) { $m['建立者'] = $who; $m['建立時間'] = $now; }
   unset($m['更新者'], $m['更新時間']); // 這個系統只「新增」目次到後台，不會更新後台的資料，所以更新者／更新時間一律留空
@@ -105,7 +105,7 @@ require_post();
 $dry = $action === 'dryrun';
 
 if (TOC_SITE_USER === '' || TOC_SITE_PASS === '') out('尚未設定後台帳密（請在 config.local.php 設定 TOC_SITE_USER、TOC_SITE_PASS）', 400);
-if (!function_exists('curl_init')) out('伺服器 PHP 未啟用 curl 擴充', 500);
+require_curl();
 
 // 後台請求函式（site_call / site_login / site_rows）放在 tocsite.php，查詢期刊（lookupJournal.php）也共用
 require_once __DIR__ . '/tocsite.php';
@@ -117,6 +117,7 @@ try {
   foreach (['期', '年', '月'] as $need) if ($v($need) === '') throw new RuntimeException("請先填寫並儲存「{$need}」");
   if ($v('ISSN') === '' && $v('刊名') === '') throw new RuntimeException('請先填寫「刊名」或「ISSN」（後台靠它找出是哪一本期刊）');
   site_login();
+  $matchNote = ''; // 刊名改用「最佳比對」時的說明，會附在試送／上傳的結果訊息後面
 
   if ($v('ISSN') !== '') { // 有 ISSN：精確查
     $f = ['rqDTO.theme' => '', 'rqDTO.title' => '', 'rqDTO.houseArea' => '', 'rqDTO.area' => '', 'rqDTO.issn' => $v('ISSN'), 'rqDTO.isuse' => '', 'rqDTO.lang' => '', 'rqDTO.frequency' => '', 'rqDTO.barcodeNo' => ''];
@@ -132,9 +133,20 @@ try {
     if (!$rows && ($trad = to_traditional($tname)) !== '' && $trad !== $tname) { $tname = $trad; $rows = search_journals($tname); }
     $exact = array_values(array_filter($rows, function ($x) use ($tname) { return $x['title'] === $tname; }));
     $rows = $exact ?: $rows;
-    if (count($rows) === 0) throw new RuntimeException('後台找不到刊名「' . $v('刊名') . '」（後台刊名是繁體，也可以改填 ISSN）');
-    if (count($rows) > 1) throw new RuntimeException('刊名「' . $v('刊名') . '」對應到 ' . count($rows) . ' 本期刊（' . implode('、', array_map(function ($x) { return $x['title']; }, array_slice($rows, 0, 5))) . '），請改填 ISSN');
-    $rows = [['journalId' => $rows[0]['journalId'], 'title' => $rows[0]['title']]];
+    if (count($rows) !== 1) { // 完全比對沒有唯一結果（找不到，或同時對到好幾本）：改用最佳比對
+      require_once __DIR__ . '/tocmatch.php';
+      $rank = toc_rank_journals($v('刊名'), 3);
+      if (toc_rank_confident($rank)) {
+        $rows = [['journalId' => $rank[0]['journalId'], 'title' => $rank[0]['title']]];
+        $matchNote = '（刊名「' . $v('刊名') . '」在後台沒有唯一的完全相同結果，已採用最佳比對「' . $rank[0]['title'] . '」，相似度 ' . $rank[0]['score'] . '，請確認是這一本）';
+      } elseif ($rank) {
+        throw new RuntimeException('刊名「' . $v('刊名') . '」在後台沒有完全相同、也沒有明確最像的一本。最接近的是：' . implode('；', array_map(function ($x) { return '「' . $x['title'] . '」' . ($x['issn'] !== '' ? '（ISSN ' . $x['issn'] . '）' : '') . ' 相似度 ' . $x['score']; }, $rank)) . '。請按「查詢」選一本，或直接填 ISSN');
+      } else {
+        throw new RuntimeException('後台找不到刊名「' . $v('刊名') . '」（後台刊名是繁體，也可以改填 ISSN）');
+      }
+    } else {
+      $rows = [['journalId' => $rows[0]['journalId'], 'title' => $rows[0]['title']]];
+    }
   }
   $jid = $rows[0]['journalId'];
   $jname = (string)($rows[0]['title'] ?? '');
@@ -148,7 +160,7 @@ try {
 
   $label =($jname !== '' ? "《{$jname}》" : '') . "journalId {$jid}・" . ($v('卷') !== '' ? '卷' . $v('卷') . ' ' : '') . '期' . $v('期') . '・' . $v('年') . '年' . $v('月') . '月';
   if ($dry) {
-    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => true, 'message' => '試送通過（未儲存）：將新增到 ' . $label . '，附件 ' . $name . $dupNote];
+    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => true, 'message' => '試送通過（未儲存）：將新增到 ' . $label . '，附件 ' . $name . $dupNote . $matchNote];
   } else {
     $data = [
       'rqDTO.status' => $v('狀態'), 'rqDTO.volume' => $v('卷'), 'rqDTO.period' => $v('期'), 'rqDTO.no' => $v('號'),
@@ -160,7 +172,7 @@ try {
     $j = json_decode($body, true);
     $itemId = is_array($j) ? ($j['result']['itemId'] ?? null) : null;
     if ($http !== 200 || !is_array($j) || ($j['code'] ?? 0) !== 200 || !$itemId) throw new RuntimeException('儲存失敗' . (is_array($j) && !empty($j['msg']) ? '：' . $j['msg'] : "（HTTP {$http}）"));
-    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => false, 'itemId' => $itemId, 'message' => '已新增到 ' . $label . '（itemId ' . $itemId . '）' . $dupNote];
+    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => false, 'itemId' => $itemId, 'message' => '已新增到 ' . $label . '（itemId ' . $itemId . '）' . $dupNote . $matchNote];
   }
 } catch (RuntimeException $e) {
   $result = ['time' => date('Y-m-d H:i:s'), 'ok' => false, 'dry' => $dry, 'message' => $e->getMessage()];

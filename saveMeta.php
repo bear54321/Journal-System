@@ -25,8 +25,8 @@ if (!is_array($in)) out('bad meta', 400);
 $meta = [];
 foreach (META_FIELDS as $field) {
   if (!isset($in[$field]) || !is_scalar($in[$field])) continue;
-  // 前端會把內容當 HTML 插入，< > 換成全形
-  $meta[$field] = str_replace(['<', '>'], ['＜', '＞'], trim((string)$in[$field]));
+  // 前端會把內容當 HTML 插入：clean_text() 把 < > 換成全形
+  $meta[$field] = clean_text(trim((string)$in[$field]));
 }
 
 with_lock(book_dir(DATA_DIR, $book), function () use ($path, $meta) {
