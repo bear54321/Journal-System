@@ -94,6 +94,10 @@ a { color: var(--accent); text-underline-offset: 2px; }
 .btn.sm { min-height: 28px; padding: 0 10px; font-size: 13px; }
 .btn.loading { pointer-events: none; }
 .btn.loading::before { content: ""; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .7s linear infinite; }
+/* 進度圈：圈的弧度 = --p（0～100，toc.js 的 AI 辨識會更新它），底下有淡色的整圈當軌道 */
+.btn.loading.prog { font-variant-numeric: tabular-nums; }
+.btn.loading.prog::before { box-sizing: border-box; border: 0; animation: none; flex: none; background: conic-gradient(currentColor calc(var(--p, 0) * 1%), rgba(128, 128, 128, .3) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); }
 .link-btn { background: none; border: 0; padding: 2px 4px; color: var(--accent); cursor: pointer; font-size: 13px; white-space: nowrap; border-radius: 6px; transition: background var(--dur); }
 .link-btn:hover { background: var(--accent-soft); }
 .link-btn.del, .row-actions .link-btn.del { color: var(--danger); }
@@ -143,6 +147,11 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line-strong); border-botto
 .toast:not([hidden]) { animation: toast-in .28s var(--ease); }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 12px); } }
 .toast .link-btn { color: #7fd6e6; }
+/* 訊息不會自動消失：右邊的 ✕ 才關閉 */
+.toast:not([hidden]) { display: flex; align-items: flex-start; gap: 12px; border-radius: 18px; padding: 10px 10px 10px 20px; }
+.toast .toast-msg { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
+.toast .toast-x { flex: none; width: 24px; height: 24px; margin-top: -1px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .16); color: #fff; font-size: 12px; line-height: 24px; padding: 0; cursor: pointer; }
+.toast .toast-x:hover { background: rgba(255, 255, 255, .32); }
 /* Dialog / Modal */
 dialog { background: var(--surface); color: var(--fg); border: 0; border-radius: var(--r-lg); padding: 0; width: min(680px, calc(100vw - 32px)); max-height: 86vh; box-shadow: var(--sh-2); overflow: hidden; }
 dialog[open] { display: flex; flex-direction: column; animation: dlg-in .26s var(--ease); }
@@ -403,6 +412,15 @@ body { overflow: hidden; background: var(--bg); }
 .sb-card label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; color: var(--fg-2); }
 .sb-card select { width: 100%; min-height: 40px; font-weight: 400; color: var(--fg); }
 .sb-note { font-size: 11.5px; color: var(--fg-3); line-height: 1.5; }
+/* 期刊目次：資料來源資料夾（使用者自選路徑，toc.js） */
+.sb-tocdir { display: none; flex-direction: column; gap: 8px; }
+.app.mode-toc .sb-tocdir { display: flex; }
+.app.mode-toc .sb-note-default { display: none; }
+.sb-card .sb-tocdir input[type="text"] { width: 100%; min-height: 40px; font-weight: 400; font-size: 13px; box-sizing: border-box; }
+.sb-tocdir-btns { display: flex; gap: 8px; }
+.sb-tocdir-btns .btn { flex: 1 1 0; }
+#tocDirNote { overflow-wrap: anywhere; }
+#tocDirNote.warn { color: var(--danger); }
 .sb-backdrop { display: none; }
 
 .content { min-width: 0; min-height: 0; height: 100vh; overflow: auto; display: flex; flex-direction: column; gap: 20px; padding: 28px var(--gutter) 32px; }
@@ -760,6 +778,9 @@ dialog.img-preview { width: min(1100px, calc(100vw - 24px)); height: min(92vh, 1
 .toc-fields { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px 10px; align-items: center; margin-top: 14px; }
 .toc-fields > label, .toc-fields > .lab { text-align: right; font-weight: 600; color: var(--fg-2); font-size: 14px; }
 .toc-fields input[type="text"], .toc-fields select { width: 100%; }
+.toc-fields > label.req::before { content: "* "; color: #d93025; }
+.toc-fields > label.req::after { content: none; } /* 只留左邊的星號（全域 .req::after 會在右邊再加一個） */
+.toc-fields input.req-miss { border-color: #d93025; box-shadow: 0 0 0 2px rgba(217, 48, 37, .2); }
 .toc-attach { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .toc-attach span { font-size: 13px; color: var(--fg-2); overflow-wrap: anywhere; }
 .toc-radio { display: flex; gap: 18px; }
@@ -772,6 +793,18 @@ dialog.img-preview { width: min(1100px, calc(100vw - 24px)); height: min(92vh, 1
 .toc-table { border: 0; background: none; overflow: visible; display: block; min-height: 0; }
 .toc-viewer { width: 100%; height: 78vh; min-height: 560px; cursor: grab; }
 .toc-viewer.panning { cursor: grabbing; }
+/* 縮圖欄：疊在檢視框左側（頁籤標籤下方、縮放按鈕上方），影像排在它右邊 */
+.toc-thumbs { position: absolute; left: 8px; top: 44px; bottom: 56px; width: 84px; z-index: 2; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px; box-sizing: border-box; cursor: default; }
+.toc-viewer .toc-thumbs, .toc-viewer .toc-thumb { cursor: pointer; }
+.toc-thumbs[hidden] { display: none; }
+.toc-thumb { display: block; flex: none; width: 100%; padding: 4px 4px 2px; border: 2px solid transparent; border-radius: 8px; background: transparent; cursor: pointer; text-align: center; font: inherit; color: var(--fg-2); }
+.toc-thumb img { display: block; width: 100%; min-height: 100px; object-fit: contain; background: #e9edf3; border-radius: 4px; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+.toc-thumb img:not([src]) { visibility: hidden; }
+/* 檢視器的全域規則 .pv-viewer img 會讓所有圖變成絕對定位（縮圖因此沒有高度、被壓扁），這裡改回一般排版 */
+.toc-viewer .toc-thumb img { position: static; max-width: 100%; transform: none; filter: none; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+.toc-thumb span { display: block; margin-top: 3px; font-size: 12px; }
+.toc-thumb:hover { border-color: rgba(120, 140, 170, .5); }
+.toc-thumb.on { border-color: var(--accent); color: var(--fg); font-weight: 600; }
 .toc-frame { display: block; width: 100%; height: 78vh; min-height: 560px; border: 0; border-radius: var(--r-md); }
 .toc-viewer { cursor: crosshair; }
 .toc-viewer.panning { cursor: grabbing; }
@@ -788,6 +821,10 @@ dialog.img-preview { width: min(1100px, calc(100vw - 24px)); height: min(92vh, 1
 .toc-issn-row .btn { flex: none; }
 .toc-cands { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin-top: 8px; }
 
+/* 期刊目次：預覽時標出裁掉的範圍（半透明灰），虛線框＝保留、AI 辨識會看的範圍 */
+.cr-mask { position: absolute; z-index: 1; overflow: hidden; pointer-events: none; }
+.cr-mask[hidden] { display: none; }
+.cr-keep { position: absolute; box-sizing: border-box; border: 2px dashed var(--accent); box-shadow: 0 0 0 9999px rgba(40, 44, 60, .45); }
 /* 期刊目次：手動裁切（toc.js）。框外變暗，框上有 8 個把手 */
 .toc-viewer.cropping, .toc-viewer.cropping * { cursor: crosshair; }
 .cr-box { position: absolute; z-index: 2; box-sizing: border-box; border: 2px solid var(--accent); box-shadow: 0 0 0 9999px rgba(0, 0, 0, .55); cursor: move !important; touch-action: none; }

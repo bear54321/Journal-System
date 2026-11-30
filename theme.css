@@ -89,6 +89,10 @@ body { background: var(--bg) var(--page-glow) no-repeat; transition: background-
 .page-head .spacer { display: none; }
 .page-head .head-actions { order: 1; flex: 0 1 auto; justify-content: flex-end; min-width: 0; }
 .page-head .theme-switch { order: 2; margin-left: 0; flex: none; }
+/* 「目前模型」標示：在外觀切換鈕左邊 */
+.page-head .model-badge { order: 1; flex: 0 1 auto; min-width: 0; max-width: 360px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 13px; color: var(--fg-2); }
+.model-badge::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--accent); }
+.model-badge b { color: var(--fg); font-weight: 600; }
 .theme-switch button { padding: 0; width: 32px; justify-content: center; }
 .theme-switch button span { display: none; }
 .content { padding-top: 14px; gap: 14px; }

@@ -5,11 +5,17 @@
 //   POST action=dryrun, f=<檔名>         → 試送：登入後台、用 ISSN（沒有就用刊名）找期刊、檢查重複，但不儲存
 //   POST action=upload, f=<檔名>         → 登入圖書館後台（lib.mh.sinica.edu.tw/libAdmin）並送出「新增目次」表單（JournalItem_save.action）
 //   POST action=info|savemeta|attach     → 這個檔案的欄位資料、儲存欄位、加附件
+//   action=getdir | POST action=setdir dir=<完整路徑，空白＝預設 toc/>  → 讀取／設定資料來源資料夾
 // 後台沒有 API，這裡依瀏覽器送出的表單請求模擬；帳密在 config.local.php（TOC_SITE_USER、TOC_SITE_PASS），只留在伺服器。
 require_once __DIR__ . '/lib.php';
 
 $TYPES = IMAGE_TYPES + ['pdf' => 'application/pdf']; // 影像種類用 lib.php 那一份，再加上 PDF
-$dir = __DIR__ . DIRECTORY_SEPARATOR . 'toc';
+// 資料來源資料夾：預設是本資料夾下的 toc/；使用者可在畫面左側改成電腦上任一個資料夾（完整路徑），記在 data/toc_dir.json
+// （這個系統的 PHP 在本機執行，所以填的是「執行本系統的這台電腦」上的路徑）。只認資料夾裡的 PDF／圖檔。
+$defaultDir = __DIR__ . DIRECTORY_SEPARATOR . 'toc';
+$dirCfgPath = DATA_DIR . DIRECTORY_SEPARATOR . 'toc_dir.json';
+$cfgDir = (string)(read_json_file($dirCfgPath, [])['dir'] ?? '');
+$dir = $cfgDir !== '' ? $cfgDir : $defaultDir;
 $logPath = $dir . DIRECTORY_SEPARATOR . '.upload-log.json';
 
 // 只認資料夾裡實際掃到的檔名，使用者輸入不會直接組成路徑
@@ -24,6 +30,119 @@ function toc_files($dir, $TYPES) {
 }
 
 $action = (string)($_REQUEST['action'] ?? 'list');
+
+// 「瀏覽…」：在執行本系統的這台 Windows 電腦上，用系統內建的「選擇資料夾」視窗（和檔案總管的開啟檔案視窗同款）選資料夾，回傳完整路徑。
+// 瀏覽器自己的資料夾選擇器拿不到完整路徑，所以由本機 PHP 叫出視窗；只有從本機（127.0.0.1／::1）連線才允許，別台電腦連進來不會在伺服器上跳出視窗。
+// 取消回傳 {"dir":""}。視窗開著時 php -S（單執行緒）會暫時無法處理其他請求，關掉視窗就恢復。
+if ($action === 'pickdir') {
+  require_post();
+  if (!in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true) || PHP_OS_FAMILY !== 'Windows') out('只有在執行本系統的這台 Windows 電腦上才能開啟資料夾視窗，請直接輸入路徑', 400);
+  if (!function_exists('exec') || in_array('exec', array_map('trim', explode(',', (string)ini_get('disable_functions'))), true)) out('這台伺服器的 PHP 不允許開啟資料夾視窗，請直接輸入路徑', 400);
+  @set_time_limit(0);
+  $init = trim((string)($_POST['dir'] ?? ''), " \t\r\n\"'");
+  if ($init === '' || !is_dir($init)) $init = is_dir($dir) ? $dir : '';
+  $tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'tocpick-' . bin2hex(random_bytes(6));
+  $ps1 = $tmp . '.ps1'; $res = $tmp . '.txt';
+  $cs = <<<'CS'
+using System;
+using System.Runtime.InteropServices;
+public static class FolderPick {
+  [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")] class FileOpenDialogCom {}
+  [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IFileDialog {
+    [PreserveSig] int Show(IntPtr parent);
+    void SetFileTypes(uint c, IntPtr t); void SetFileTypeIndex(uint i); void GetFileTypeIndex(out uint i);
+    void Advise(IntPtr p, out uint c); void Unadvise(uint c);
+    void SetOptions(uint o); void GetOptions(out uint o);
+    void SetDefaultFolder(IShellItem s); void SetFolder(IShellItem s); void GetFolder(out IShellItem s); void GetCurrentSelection(out IShellItem s);
+    void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string n); void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string n);
+    void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string t); void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string t); void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string t);
+    void GetResult(out IShellItem s);
+  }
+  [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IShellItem {
+    void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv); void GetParent(out IShellItem p);
+    void GetDisplayName(uint sigdn, [MarshalAs(UnmanagedType.LPWStr)] out string name); void GetAttributes(uint mask, out uint attr); void Compare(IShellItem o, uint hint, out int order);
+  }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+  static extern void SHCreateItemFromParsingName(string path, IntPtr pbc, ref Guid riid, out IShellItem item);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
+  static volatile bool done;
+  // 背景程序（php 叫出來的 powershell）沒有「前景權限」，視窗預設會被瀏覽器蓋住。
+  // 做法：另開一條執行緒等選擇視窗出現，依序試：①把輸入佇列暫時接到前景視窗的執行緒再 SetForegroundWindow ②WScript.Shell 的 AppActivate
+  static void Front(IntPtr h) {
+    uint pid; uint ft = GetWindowThreadProcessId(GetForegroundWindow(), out pid), ct = GetCurrentThreadId();
+    bool at = ft != 0 && ft != ct && AttachThreadInput(ct, ft, true);
+    SetForegroundWindow(h); BringWindowToTop(h);
+    if (at) AttachThreadInput(ct, ft, false);
+  }
+  static void Raise(string title) {
+    for (int i = 0; i < 100 && !done; i++) {
+      System.Threading.Thread.Sleep(100);
+      IntPtr h = FindWindow(null, title);
+      if (h != IntPtr.Zero) {
+        Front(h); if (GetForegroundWindow() == h) return;
+        try { object sh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")); sh.GetType().InvokeMember("AppActivate", System.Reflection.BindingFlags.InvokeMethod, null, sh, new object[] { title }); } catch { }
+        if (GetForegroundWindow() == h) return;
+      }
+    }
+  }
+  static int Run(IntPtr owner, string title, string init, out string path) {
+    path = "";
+    IFileDialog dlg = (IFileDialog)new FileOpenDialogCom();
+    uint o; dlg.GetOptions(out o); dlg.SetOptions(o | 0x20 | 0x40); // 只選資料夾、只選檔案系統路徑
+    dlg.SetTitle(title);
+    if (!string.IsNullOrEmpty(init) && System.IO.Directory.Exists(init)) {
+      Guid g = new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"); IShellItem si;
+      SHCreateItemFromParsingName(init, IntPtr.Zero, ref g, out si); dlg.SetFolder(si);
+    }
+    int hr = dlg.Show(owner);
+    if (hr == 0) { IShellItem r; dlg.GetResult(out r); r.GetDisplayName(0x80058000, out path); }
+    return hr;
+  }
+  public static string Pick(IntPtr owner, string title, string init) {
+    done = false;
+    var t = new System.Threading.Thread(() => Raise(title)); t.SetApartmentState(System.Threading.ApartmentState.STA); t.IsBackground = true; t.Start();
+    string path; int hr;
+    try { hr = Run(owner, title, init, out path); } finally { done = true; }
+    if (hr == unchecked((int)0x800704C7)) return ""; // 使用者按取消
+    if (hr != 0) throw new Exception("視窗錯誤碼 0x" + hr.ToString("X"));
+    return path;
+  }}
+CS;
+  $script = "\$ErrorActionPreference = 'Stop'\nAdd-Type -AssemblyName System.Windows.Forms\nAdd-Type -TypeDefinition @'\n" . $cs . "\n'@\n"
+    . "\$f = New-Object System.Windows.Forms.Form; \$f.TopMost = \$true; \$f.ShowInTaskbar = \$false; \$f.Opacity = 0; \$f.Show() # 隱形的最上層視窗當擁有者，讓選擇視窗出現在瀏覽器前面\n"
+    . "try { \$r = [FolderPick]::Pick(\$f.Handle, '選擇資料來源資料夾', '" . str_replace("'", "''", $init) . "') } catch { \$r = 'ERR:' + \$_.Exception.Message } finally { \$f.Close() }\n"
+    . "[IO.File]::WriteAllText('" . str_replace("'", "''", $res) . "', [string]\$r, (New-Object Text.UTF8Encoding \$false))\n";
+  file_put_contents($ps1, "\xEF\xBB\xBF" . $script); // 加 BOM，Windows PowerShell 5.1 才會用 UTF-8 讀中文
+  $outLines = []; $code = 0;
+  exec('powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File "' . $ps1 . '" 2>&1', $outLines, $code);
+  $picked = is_file($res) ? trim((string)file_get_contents($res)) : null;
+  @unlink($ps1); @unlink($res);
+  if ($picked === null) out('無法開啟資料夾視窗，請直接輸入路徑', 500);
+  if (strncmp($picked, 'ERR:', 4) === 0) out('無法開啟資料夾視窗（' . substr($picked, 4) . '），請直接輸入路徑', 500);
+  out_json(['dir' => $picked]);
+}
+
+if ($action === 'getdir') out_json(['dir' => $cfgDir, 'default' => $defaultDir, 'effective' => $dir, 'exists' => is_dir($dir), 'writable' => is_dir($dir) && is_writable($dir)]);
+if ($action === 'setdir') {
+  require_post();
+  $in = trim((string)($_POST['dir'] ?? ''), " \t\r\n\"'"); // 從檔案總管「複製為路徑」貼上會帶雙引號
+  if ($in === '') { write_json_file($dirCfgPath, []); out_json(['dir' => '', 'default' => $defaultDir, 'effective' => $defaultDir, 'exists' => is_dir($defaultDir), 'writable' => is_dir($defaultDir) && is_writable($defaultDir)]); }
+  if (strpos($in, "\0") !== false || !preg_match('#^([A-Za-z]:[\\\\/]|\\\\\\\\|/)#', $in)) out('請輸入完整路徑（例如 D:\\掃描\\期刊目次）', 400);
+  $real = realpath($in);
+  if ($real === false || !is_dir($real)) out('找不到這個資料夾：' . $in . '（請確認路徑，而且要在執行本系統的這台電腦上）', 400);
+  write_json_file($dirCfgPath, ['dir' => $real]);
+  out_json(['dir' => $real, 'default' => $defaultDir, 'effective' => $real, 'exists' => true, 'writable' => is_writable($real)]);
+}
+
+if ($action === 'list' && $cfgDir !== '' && !is_dir($dir)) out('找不到設定的資料夾：' . $dir . '（請到左側重新選擇路徑，或按「用預設」）', 404);
 $files = toc_files($dir, $TYPES);
 
 if ($action === 'list') {
@@ -84,7 +203,11 @@ if ($action === 'savemeta') {
   // 中文刊名去掉所有空白；英文刊名保留單字間的空白（壓成一個），檔名才讀得懂
   $jn = trim(preg_replace('/[《》「」\\\\\/:*?"<>|]+/u', '', preg_replace('/\s+/u', preg_match('/\p{Han}/u', $jn0) ? '' : ' ', $jn0)));
   $yy = (string)($m['年'] ?? ''); $pp = (string)($m['期'] ?? '');
-  $okMonth = preg_match('/^(\d{1,2})/', (string)($m['月'] ?? ''), $mm) && (int)$mm[1] >= 1 && (int)$mm[1] <= 12;
+  // 月：單一月份 1～12，或合刊範圍「4-6」（檔名用範圍的第一個月）
+  $okMonth = preg_match('/^(\d{1,2})(?:-(\d{1,2}))?$/', (string)($m['月'] ?? ''), $mm) && (int)$mm[1] >= 1 && (int)$mm[1] <= 12
+    && (!isset($mm[2]) || ((int)$mm[2] >= (int)$mm[1] && (int)$mm[2] <= 12));
+  // 刊名、年（四位）、月（1～12 或範圍）、期為必填；畫面上已先檢查，這裡再擋一次
+  if ($jn === '' || !preg_match('/^\d{4}$/', $yy) || !$okMonth || $pp === '') out('刊名、年（四位數）、月（1～12，合刊可填 4-6）、期為必填欄位，請填齊後再儲存', 400);
   if ($jn !== '' && preg_match('/^\d{4}$/', $yy) && $okMonth && $pp !== '') {
     $cand = sprintf('%s-%s%02d-第%s期.%s', mb_substr($jn, 0, 80), $yy, (int)$mm[1], preg_replace('/[\\\\\/:*?"<>|\s]+/u', '', $pp), strtolower(pathinfo($name, PATHINFO_EXTENSION)));
     if ($cand !== $name) {

@@ -8,6 +8,46 @@ function toc_local_ocr_items($raw) {
   return is_array($j['items'] ?? null) ? $j['items'] : [];
 }
 
+// 「本機 OCR 分析＋裁切」：找左右邊緣的鄰頁殘影。回傳要保留的橫向範圍 ['x0'=>比例, 'x1'=>比例]，沒有可裁的回 null。
+// 不用「文字是不是亂碼」判斷（實測內文的 OCR 信心分數和殘影差不多，分不開；而且同一頁換個影像尺寸，殘影的字可能整個沒讀到），
+// 改看版面，下列條件全部符合才裁：
+//   ① 邊緣 25% 內有一條深色直帶（裝訂黑影；該欄深色 ≥ 30%，寬度占 1%～10%）② 沒有文字框跨過帶的中線
+//   ③ 帶的內側有 5 個以上文字框（本頁內容），而且只裁到內側第一個文字框之前
+function toc_edge_strip($raw, $items) {
+  if (!function_exists('imagecreatefromstring') || !$items) return null;
+  $im = @imagecreatefromstring($raw);
+  if (!$im) return null;
+  $W = imagesx($im); $H = imagesy($im); $w = 400; $h = max(1, (int)round($H * $w / $W));
+  $s = imagecreatetruecolor($w, $h); imagecopyresampled($s, $im, 0, 0, 0, 0, $w, $h, $W, $H);
+  $dark = [];
+  for ($x = 0; $x < $w; $x++) {
+    $c = 0; $n = 0;
+    for ($y = 0; $y < $h; $y += 2) { $rgb = imagecolorat($s, $x, $y); $n++; if (((($rgb >> 16) & 255) * 299 + (($rgb >> 8) & 255) * 587 + ($rgb & 255) * 114) / 1000 < 165) $c++; }
+    $dark[$x] = $c / $n;
+  }
+  $cut = ['left' => 0.0, 'right' => 0.0]; // 從該側邊緣裁掉的比例
+  foreach (['left', 'right'] as $side) {
+    $at = function ($i) use ($dark, $w, $side) { return $dark[$side === 'left' ? $i : $w - 1 - $i]; }; // i：從該側邊緣算起第幾欄
+    for ($i = 0; $i < $w * 0.25; $i++) {
+      if ($at($i) < 0.3) continue;
+      $start = $i; while ($i < $w * 0.35 && $at($i) >= 0.3) $i++;
+      $len = $i - $start;
+      if ($len < $w * 0.01 || $len > $w * 0.10) continue;
+      $mid = ($start + $len / 2) / $w; $end = $i / $w;
+      $inner = 0; $cross = false; $innerMin = 1.0;
+      foreach ($items as $it) {
+        $a = $it['x'] / $W; $b = ($it['x'] + $it['w']) / $W;
+        if ($side === 'right') { $t = $a; $a = 1 - $b; $b = 1 - $t; }
+        if ($a < $mid && $b > $mid) { $cross = true; break; }
+        if ($a >= $mid) { $inner++; $innerMin = min($innerMin, $a); }
+      }
+      if (!$cross && $inner >= 5) $cut[$side] = min($end, $innerMin); // 不裁進內側文字
+    }
+  }
+  if ($cut['left'] <= 0 && $cut['right'] <= 0) return null;
+  return ['x0' => round($cut['left'], 4), 'x1' => round(1 - $cut['right'], 4)];
+}
+
 function toc_cn_to_num($s) { // 一～九十九（含「十二」「二十三」「廿三」）
   $d = ['〇' => 0, '零' => 0, '一' => 1, '二' => 2, '兩' => 2, '三' => 3, '四' => 4, '五' => 5, '六' => 6, '七' => 7, '八' => 8, '九' => 9];
   $s = str_replace(['廿', '卅'], ['二十', '三十'], $s);
@@ -179,6 +219,11 @@ function toc_local_parse($pages, $hint) {
     $r0 = toc_rows($pages[0], ' '); $first = trim(preg_replace('/\s+/u', ' ', $r0[0] ?? ''));
     $nw = $first === '' ? 0 : count(preg_split('/\s+/', $first));
     if ($nw >= 2 && $nw <= 8 && !preg_match('/\d|[.;]$|\p{Han}/u', $first) && toc_looks_like_words($first) && !preg_match('/\b(contents?|articles?|sommaire|table of|editorial|special|volume|number|issue|issn)\b/i', $first)) $best = $first;
+  }
+  // 頁眉標題列：目錄頁常在最上面印「《党史研究与教学》2026年第3期目录」，刊名就在《》裡；沒有封面大字可抓。
+  // 《》後面接「年／第N期／總第／目錄」才算（文章裡的書名號不會誤判），這是明確的標示，優先於上面「最大的字」的猜測
+  foreach (array_slice(toc_rows($pages[0] ?? [], ''), 0, 4) as $row) {
+    if (preg_match('/《\s*([^《》]{2,24}?)\s*》\s*(?:\d{4}\s*年|第\s*\d+\s*[期卷]|[总總]第|目[录錄次])/u', $row, $bm)) { $best = preg_match('/\p{Han}/u', $bm[1]) ? preg_replace('/\s+/u', '', $bm[1]) : trim($bm[1]); break; } // 中文刊名去掉 OCR 夾進來的空白
   }
   // 版權頁（沒有封面時）：最大的字多半是文章標題，不是刊名。改從「出版／主辦 ○○雜誌社」推刊名（中国档案杂志社 → 中国档案）
   if (preg_match('/版[权權]/u', $all) && preg_match('/(?:出版|主办|主辦)(\p{Han}{2,14}?)(?:杂志社|雜誌社|编辑部|編輯部|杂志|雜誌)/u', $all, $pm)) $best = $pm[1];

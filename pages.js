@@ -389,11 +389,12 @@ async function pnoRecheck(is) {
   const still = is.pages.filter((p, i) => pnoFlagged(is, i)).length;
   toast(fixed ? `已重新辨識頁碼，修正 ${fixed} 頁` + (still ? `；還有 ${still} 頁不連續，請人工核對` : '') : `已重新辨識頁碼，沒有變動；${still} 頁仍不連續，請人工核對`);
 }// 分析前先問：API（Gemini）或本機 OCR（免費）
-function askEngine() {
+function askEngine(opts) { // opts.crop：多顯示「本機 OCR 分析+裁切」（只有期刊目次用），選了回傳 'localcrop'
   return new Promise(resolve => {
     const d = $('engineDlg'); let pick = null;
-    const done = v => { pick = v; resolve(v); if (d.open) d.close(); }; // 不依賴 close 事件，直接回傳選擇
-    $('engApi').onclick = () => done('api'); $('engLocal').onclick = () => done('local'); $('engCancel').onclick = () => done(null);
+    $('engLocalCrop').hidden = !(opts && opts.crop);
+    const done = v => { pick = v; if (v) showModel(v === 'api' ? 'Gemini（API）' : $('modelName').dataset.local); resolve(v); if (d.open) d.close(); }; // 不依賴 close 事件，直接回傳選擇
+    $('engApi').onclick = () => done('api'); $('engLocal').onclick = () => done('local'); $('engLocalCrop').onclick = () => done('localcrop');$('engCancel').onclick = () => done(null);
     d.onclose = () => { d.onclose = null; resolve(pick); };
     d.showModal();
   });
@@ -930,12 +931,12 @@ const isThread = is => dataType(is) === '線裝書';
 
 function toastUndo(msg, undo) {
   const t = $('toast');
-  t.replaceChildren(document.createTextNode(msg + '　'));
+  const m = h('span', 'toast-msg', msg + '　');
   const b = h('button', 'link-btn', '復原'); b.type = 'button';
   b.style.color = 'inherit'; b.style.textDecoration = 'underline';
   b.onclick = () => { undo(); t.hidden = true; };
-  t.append(b); t.hidden = false;
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 10000);
+  m.append(b); t.replaceChildren(m, toastCloseBtn()); t.hidden = false; // 和一般訊息一樣，按 ✕ 才關閉
+  clearTimeout(toast.timer);
 }
 
 // 任何一頁按「確認」時，只要這一頁有數字頁碼：同一篇目後面「沿用前頁」的頁，依序更新成 N+1、N+2……（一張影像算一頁）

@@ -14,14 +14,22 @@ $hint = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 120);
 // 本機 OCR 分析（engine=local）：不需要金鑰、不連網、不耗額度，規則比 Gemini 粗略
 if (($_POST['engine'] ?? '') === 'local') {
   require_once __DIR__ . '/tocLocal.php';
-  $pages = [];
+  $crop = !empty($_POST['crop']); // 「本機 OCR 分析＋裁切」：先裁掉左右的鄰頁殘影，裁掉範圍裡的字不拿來分析
+  $pages = []; $cuts = [];
   foreach ($imgs as $b64) {
     $raw = base64_decode((string)$b64, true);
     if ($raw === false || $raw === '' || strlen($raw) > 12 * 1024 * 1024) out('影像資料不正確', 400);
-    $pages[] = toc_local_ocr_items($raw);
+    $items = toc_local_ocr_items($raw);
+    $cut = $crop ? toc_edge_strip($raw, $items) : null;
+    if ($cut) {
+      $W = getimagesizefromstring($raw)[0];
+      $items = array_values(array_filter($items, function ($it) use ($cut, $W) { $c = ($it['x'] + $it['w'] / 2) / $W; return $c >= $cut['x0'] && $c <= $cut['x1']; }));
+    }
+    $pages[] = $items; $cuts[] = $cut;
   }
   $res = toc_local_parse($pages, $hint);
-  $res['model'] = '本機 OCR';
+  $res['model'] = OCR_LOCAL_LABEL; // 畫面右上角「目前模型」顯示的名稱（config.php／config.local.php）
+  if ($crop) $res['裁切'] = $cuts; // 依頁序；null＝這一頁沒有可裁的。前端套用到預覽
   require_once __DIR__ . '/tocmatch.php';
   toc_apply_journal_match($res, $hint, toc_top_text($pages)); // 刊名常錯一兩個字：和後台期刊清單比對，校正成正式刊名（並帶出 ISSN）
   if (!empty($_POST['debug'])) $res['rows'] = array_map('toc_rows', $pages); // 除錯：OCR 讀到的每一列文字（依頁）
