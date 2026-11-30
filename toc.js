@@ -19,7 +19,42 @@ function tocFillForm(m, f) {
   $('tmAttach').textContent = f ? f.name : '（請先從左側「資料」選擇目次檔案）';
   [['tmCreator', '建立者'], ['tmCreated', '建立時間'], ['tmUpdater', '更新者'], ['tmUpdated', '更新時間']].forEach(([id, k]) => { $(id).textContent = m[k] || ''; });
 }
+/* ---------- 資料來源資料夾：使用者自選（輸入完整路徑），記在伺服器 data/toc_dir.json；空白＝預設 toc/ ---------- */
+function tocDirShow(d) {
+  $('tocDirInput').value = d.dir || '';
+  $('tocDirInput').placeholder = '預設：' + (d.default || 'toc 資料夾');
+  const note = $('tocDirNote'); note.classList.remove('warn');
+  if (!d.exists) { note.textContent = '找不到資料夾：' + d.effective; note.classList.add('warn'); }
+  else if (!d.writable) { note.textContent = '目前：' + d.effective + '（資料夾不能寫入，無法儲存欄位或改檔名）'; note.classList.add('warn'); }
+  else note.textContent = '目前：' + d.effective + (d.dir ? '' : '（預設）');
+}
+async function tocLoadDir() {
+  try { tocDirShow(parse(await api('uploadToc.php', { action: 'getdir' }), {})); } catch (e) { $('tocDirNote').textContent = '讀取資料夾設定失敗：' + e.message; }
+}
+async function tocSetDir(v) {
+  const btns = [$('tocDirApply'), $('tocDirReset')]; btns.forEach(b => { b.disabled = true; });
+  try {
+    const d = parse(await api('uploadToc.php', { action: 'setdir', dir: v }), {});
+    tocDirShow(d); TOC.cur = ''; await tocRender();
+    toast(d.dir ? '已改用資料夾：' + d.dir : '已改回預設的 toc 資料夾');
+  } catch (e) { toast('設定資料夾失敗：' + e.message); }
+  finally { btns.forEach(b => { b.disabled = false; }); }
+}
+// 「選擇資料夾…」：由伺服器（本機）叫出 Windows 的選擇資料夾視窗，選好就直接套用；取消就什麼都不做
+$('tocDirBrowse').onclick = async () => {
+  const b = $('tocDirBrowse'), label = b.textContent;
+  b.disabled = true; b.textContent = '請在跳出的視窗選擇…';
+  try {
+    const d = parse(await api('uploadToc.php', { action: 'pickdir', dir: $('tocDirInput').value }), {});
+    if (d.dir) { $('tocDirInput').value = d.dir; b.textContent = label; b.disabled = false; await tocSetDir(d.dir); return; }
+  } catch (e) { toast(e.message); }
+  b.disabled = false; b.textContent = label;
+};
+$('tocDirApply').onclick = () => tocSetDir($('tocDirInput').value);
+$('tocDirReset').onclick = () => tocSetDir('');
+$('tocDirInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); tocSetDir($('tocDirInput').value); } });
 async function tocRender() {
+  tocLoadDir();
   try { TOC.files = parse(await api('uploadToc.php', { action: 'list' }), []); } catch (e) { TOC.files = []; toast('讀取 toc 資料夾失敗：' + e.message); }
   if (!TOC.files.some(f => f.name === TOC.cur)) TOC.cur = '';
   tocFillSelect(); tocShow();
@@ -56,26 +91,47 @@ function autoBox(cv) {
     const colFrac = (x, th) => { let c = 0; for (let y = y0; y < y1; y++) if (gray[y * aw + x] < th) c++; return c / (y1 - y0); };
     // 1) 黑邊：從四邊往內，整列／整欄大半是黑的就剪掉（上下、左右各做兩輪，因為黑邊可能是 L 形）
     // 黑邊和影像邊緣之間可能還隔著一小段白邊（掃描時的邊框），所以允許邊緣先有最多 4% 的空隙
+    // 黑邊很窄：從原圖邊緣算起超過 15% 還是深色的，是版面本身（黑底白字的頁面、大色塊），整條都不剪
     const gapY = Math.round(ah * 0.04), gapX = Math.round(aw * 0.04), BAND = 0.6;
+    // 例外：幾乎全黑、裡面沒有字的色帶（掃描時沒蓋到的黑塊）上限放寬到 35%：色帶裡 95% 以上的列／欄，深色達 97%
+    //       （算深色比例時不看兩端各 3%，那裡常有掃描白邊）。黑底上有淺色字的版面達不到，仍然保留
+    const maxY = Math.round(ah * 0.15), maxX = Math.round(aw * 0.15), bigY = Math.round(ah * 0.35), bigX = Math.round(aw * 0.35);
+    const rowIn = y => { const m = Math.round((x1 - x0) * 0.03); let c = 0; for (let x = x0 + m; x < x1 - m; x++) if (gray[y * aw + x] < DARK) c++; return c / (x1 - x0 - 2 * m); };
+    const colIn = x => { const m = Math.round((y1 - y0) * 0.03); let c = 0; for (let y = y0 + m; y < y1 - m; y++) if (gray[y * aw + x] < DARK) c++; return c / (y1 - y0 - 2 * m); };
+    // depth：剪掉後離原圖邊緣多深；[from, to)：這條色帶本身
+    const isEdge = (depth, max, big, from, to, frac) => {
+      if (depth <= max) return true;
+      if (depth > big) return false;
+      let n = 0; for (let i = from; i < to; i++) if (frac(i) >= 0.97) n++;
+      return n >= (to - from) * 0.95;
+    };
     for (let r = 0; r < 2; r++) {
       let y = y0, g = 0; // 上
       while (y < y1 - 10 && g <= gapY && rowFrac(y, DARK) <= BAND) { y++; g++; }
-      if (y < y1 - 10 && g <= gapY && rowFrac(y, DARK) > BAND) { while (y < y1 - 10 && rowFrac(y, DARK) > BAND) y++; y0 = y; }
+      if (y < y1 - 10 && g <= gapY && rowFrac(y, DARK) > BAND) { const s = y; while (y < y1 - 10 && rowFrac(y, DARK) > BAND) y++; if (isEdge(y, maxY, bigY, s, y, rowIn)) y0 = y; }
       y = y1 - 1; g = 0; // 下
       while (y > y0 + 10 && g <= gapY && rowFrac(y, DARK) <= BAND) { y--; g++; }
-      if (y > y0 + 10 && g <= gapY && rowFrac(y, DARK) > BAND) { while (y > y0 + 10 && rowFrac(y, DARK) > BAND) y--; y1 = y + 1; }
+      if (y > y0 + 10 && g <= gapY && rowFrac(y, DARK) > BAND) { const e = y + 1; while (y > y0 + 10 && rowFrac(y, DARK) > BAND) y--; if (isEdge(ah - (y + 1), maxY, bigY, y + 1, e, rowIn)) y1 = y + 1; }
       let x = x0; g = 0; // 左
       while (x < x1 - 10 && g <= gapX && colFrac(x, DARK) <= BAND) { x++; g++; }
-      if (x < x1 - 10 && g <= gapX && colFrac(x, DARK) > BAND) { while (x < x1 - 10 && colFrac(x, DARK) > BAND) x++; x0 = x; }
+      if (x < x1 - 10 && g <= gapX && colFrac(x, DARK) > BAND) { const s = x; while (x < x1 - 10 && colFrac(x, DARK) > BAND) x++; if (isEdge(x, maxX, bigX, s, x, colIn)) x0 = x; }
       x = x1 - 1; g = 0; // 右
       while (x > x0 + 10 && g <= gapX && colFrac(x, DARK) <= BAND) { x--; g++; }
-      if (x > x0 + 10 && g <= gapX && colFrac(x, DARK) > BAND) { while (x > x0 + 10 && colFrac(x, DARK) > BAND) x--; x1 = x + 1; }
+      if (x > x0 + 10 && g <= gapX && colFrac(x, DARK) > BAND) { const e = x + 1; while (x > x0 + 10 && colFrac(x, DARK) > BAND) x--; if (isEdge(aw - (x + 1), maxX, bigX, x + 1, e, colIn)) x1 = x + 1; }
     }
     // 2) 貫穿全高的直線：只看左右各 35% 內，墨跡佔該欄 55% 以上；取離內容最近的一條（左側取最右、右側取最左）
-    const bw = x1 - x0, isLine = x => colFrac(x, INK) > 0.55;
+    // 只認「窄而且兩旁明顯較淡」的線（含掃描書本時的裝訂黑影，實測寬約 5%）：寬度超過 8% 的是色塊；黑底版面裡被淺色字切出來的窄條，兩旁仍然很深，也不是線
+    const bw = x1 - x0, isLine = x => colFrac(x, INK) > 0.55, thin = new Set();
+    const side = Math.max(4, Math.round(bw * 0.03));
+    const lightSide = (from, to) => { let sum = 0, n = 0; for (let i = Math.max(x0, from); i < Math.min(x1, to); i++) { sum += colFrac(i, INK); n++; } return !n || sum / n < 0.4; };
+    for (let x = x0; x < x1; x++) {
+      if (!isLine(x)) continue;
+      const s = x; while (x < x1 && isLine(x)) x++;
+      if (x - s <= bw * 0.08 &&lightSide(s - side, s) && lightSide(x, x + side)) for (let i = s; i < x; i++) thin.add(i);
+    }
     let cutL = -1, cutR = -1;
-    for (let x = x0; x < x0 + bw * 0.35; x++) if (isLine(x)) cutL = x;
-    for (let x = x1 - 1; x >= x1 - bw * 0.35; x--) if (isLine(x)) cutR = x;
+    for (let x = x0; x < x0 + bw * 0.35; x++) if (thin.has(x)) cutL = x;
+    for (let x = x1 - 1; x >= x1 - bw * 0.35; x--) if (thin.has(x)) cutR = x;
     if (cutL >= 0) x0 = cutL + 2;
     if (cutR >= 0) x1 = cutR - 1;
     // 3) 墨跡外框（忽略零星雜點：一列／欄至少要有 3 個墨點）
@@ -114,22 +170,23 @@ function tvMount(f) {
   const V = { x: 0, y: 0, s: 1, fit: 1, nw: 0, nh: 0, moved: false };
   let cropping = false, crSync = null; // 手動裁切模式中；crSync：縮放／移動時同步裁切框位置
   TV.onKey = null;
-  const apply = () => { img.style.width = V.nw * V.s + 'px'; img.style.height = V.nh * V.s + 'px'; img.style.left = V.x + 'px'; img.style.top = V.y + 'px'; if (crSync) crSync(); };
+  const apply = () => { img.style.width = V.nw * V.s + 'px'; img.style.height = V.nh * V.s + 'px'; img.style.left = V.x + 'px'; img.style.top = V.y + 'px'; if (crSync) crSync(); maskSync(); };
   const fit = () => {
     if (!img.naturalWidth || !vw.clientWidth || !vw.clientHeight) return;
     V.nw = img.naturalWidth; V.nh = img.naturalHeight;
-    V.fit = V.s = Math.min((vw.clientWidth - 16) / V.nw, (vw.clientHeight - 16) / V.nh);
-    V.x = (vw.clientWidth - V.nw * V.s) / 2; V.y = (vw.clientHeight - V.nh * V.s) / 2; V.moved = false; apply();
+    const L = strip.hidden ? 0 : strip.offsetWidth + 8; // 左邊縮圖欄佔的寬度：影像排在它右邊
+    V.fit = V.s = Math.min((vw.clientWidth - L - 16) / V.nw, (vw.clientHeight - 16) / V.nh);
+    V.x = L + (vw.clientWidth - L - V.nw * V.s) / 2; V.y = (vw.clientHeight - V.nh * V.s) / 2; V.moved = false; apply();
   };
   const zoomBy = (k, cx, cy) => {
     const s = Math.min(8, Math.max(V.fit * 0.5, V.s * k)), r = s / V.s;
     V.x = cx - (cx - V.x) * r; V.y = cy - (cy - V.y) * r; V.s = s; V.moved = true; apply();
   };
   img.addEventListener('load', fit);
-  vw.addEventListener('wheel', e => { e.preventDefault(); const r = vw.getBoundingClientRect(); zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+  vw.addEventListener('wheel', e => { if (e.target.closest('.toc-thumbs')) return; e.preventDefault(); const r = vw.getBoundingClientRect(); zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
   let drag = null;
   vw.addEventListener('pointerdown', e => {
-    if (e.target.closest('.pv-zoom') || e.target.closest('.cr-bar') || e.target.closest('.qs-menu') || e.button === 2) return;
+    if (e.target.closest('.pv-zoom') || e.target.closest('.toc-thumbs') || e.target.closest('.cr-bar') || e.target.closest('.qs-menu') || e.button === 2) return;
     if (cropping && e.button === 0 && !e.shiftKey) { crDown(e); return; } // 手動裁切：拖曳框／把手／在空白處拉新框（Shift＋拖曳或中鍵仍可移動影像）
     // 左鍵拖曳＝框選文字（本機 OCR，見 tocqs.js）；移動影像改用 Shift＋拖曳或滑鼠中鍵（和逐頁核對相同）
     if (e.button === 0 && !e.shiftKey && img.naturalWidth) { tqStart(e, vw, img, V); return; }
@@ -145,11 +202,46 @@ function tvMount(f) {
   btn('−', () => zoomBy(0.8, vw.clientWidth / 2, vw.clientHeight / 2), '縮小');
   btn('符合視窗', fit);
   btn('＋', () => zoomBy(1.25, vw.clientWidth / 2, vw.clientHeight / 2), '放大');
-  vw.append(img, tag, zoom); box.replaceChildren(vw);
+  const strip = make('div', 'toc-thumbs'); strip.hidden = true; // 縮圖欄：放在檢視框裡的左側，多頁時才顯示
+  const mask = make('div', 'cr-mask'), keep = make('div', 'cr-keep'); mask.hidden = true; mask.append(keep); // 裁掉的範圍：半透明蓋住（maskSync）
+  vw.append(img, mask, tag, zoom, strip); box.replaceChildren(vw);
   tvObs = new ResizeObserver(() => { if (!V.moved) fit(); }); tvObs.observe(vw);
 
-  let pages = [], idx = 0, pdf = null;
+  let pages = [], idx = 0, pdf = null, thumbs = [];
+  /* ---------- 左側縮圖欄：每頁一張縮圖（捲到才轉出來），點一下跳到那一頁，目前頁會標示 ---------- */
+  function buildThumbs() {
+    if (pages.length < 2) return;
+    strip.hidden = false; fit(); // 縮圖欄出現後，影像要往右讓出位置
+    const io = new IntersectionObserver(es => es.forEach(en => {
+      if (!en.isIntersecting) return;
+      io.unobserve(en.target); thumbFill(+en.target.dataset.i, en.target);
+    }), { root: strip, rootMargin: '200px 0px' });
+    thumbs = pages.map((_, i) => {
+      const b = make('button', 'toc-thumb'), im = make('img'), n = make('span', '', String(i + 1));
+      b.type = 'button'; b.dataset.i = i; b.title = '第 ' + (i + 1) + ' 頁'; b.setAttribute('aria-label', '跳到第 ' + (i + 1) + ' 頁');
+      im.alt = ''; im.draggable = false; b.append(im, n); b.onclick = () => go(i); strip.append(b); io.observe(b);
+      return b;
+    });
+    thumbs.forEach((t, j) => t.classList.toggle('on', j === idx));
+  }
+  async function thumbFill(i, b) {
+    try {
+      const pg = await pdf.getPage(i + 1), vp0 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: 200 / vp0.width }); // 縮圖寬約 100px，取 2 倍讓高解析螢幕也清楚
+      const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
+      await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+      if (alive()) b.querySelector('img').src = cv.toDataURL('image/jpeg', 0.7);
+    } catch (e) { /* 縮圖失敗不影響主畫面 */ }
+  }
   const alive = () => TOC.cur === f.name && vw.isConnected;
+  /* ---------- 預覽顯示整頁原圖，裁掉的部分蓋半透明灰色、保留範圍畫虛線框；AI 辨識仍然只用裁好的 p.url ---------- */
+  const viewSrc = p => (p.box && p.full ? p.full : p.url);
+  function maskSync() {
+    const p = pages[idx], show = !cropping && !!p && !!p.box && !!p.full && img.getAttribute('src') === p.full;
+    mask.hidden = !show;
+    if (!show) return;
+    mask.style.left = V.x + 'px'; mask.style.top = V.y + 'px'; mask.style.width = V.nw * V.s + 'px'; mask.style.height = V.nh * V.s + 'px';
+    keep.style.left = p.box.x * V.s + 'px'; keep.style.top = p.box.y * V.s + 'px'; keep.style.width = p.box.w * V.s + 'px'; keep.style.height = p.box.h * V.s + 'px';
+  }
   /* ---------- 手動裁切：在「整頁原圖」上拖出要保留的範圍，套用後這頁的預覽、AI 辨識、框選 OCR 都用裁好的圖 ---------- */
   const setSrc = u => (img.getAttribute('src') === u ? Promise.resolve() : new Promise(ok => { img.addEventListener('load', ok, { once: true }); img.addEventListener('error', ok, { once: true }); img.src = u; }));
   const loadImg = u => new Promise((ok, no) => { const x = new Image(); x.onload = () => ok(x); x.onerror = () => no(new Error('影像載入失敗')); x.src = u; });
@@ -174,7 +266,7 @@ function tvMount(f) {
   async function exitCrop() {
     if (!cropping) return;
     cropping = false; crSync = null; crDrag = null; vw.classList.remove('cropping'); cbox.remove(); cbar.remove();
-    await setSrc(pages[idx].url); fit();
+    await setSrc(viewSrc(pages[idx])); fit();
   }
   async function crAutoSet() {
     const p = pages[idx], im = await loadImg(p.full), cv = document.createElement('canvas'); cv.width = im.naturalWidth; cv.height = im.naturalHeight; cv.getContext('2d').drawImage(im, 0, 0);
@@ -220,6 +312,7 @@ function tvMount(f) {
   async function go(i) {
     if (cropping || i < 0 || i >= pages.length) return;
     idx = i; prev.disabled = i === 0; next.disabled = i === pages.length - 1;
+    thumbs.forEach((t, j) => t.classList.toggle('on', j === i)); if (thumbs[i]) thumbs[i].scrollIntoView({ block: 'nearest' });
     tag.textContent = `第 ${i + 1}${pages.length > 1 ? ' / ' + pages.length : ''} 頁・${f.name}`;
     if (!pages[i].url) {
       tag.textContent += '（轉換中…）';
@@ -227,7 +320,8 @@ function tvMount(f) {
       if (!alive() || idx !== i) return;
       tag.textContent = `第 ${i + 1}${pages.length > 1 ? ' / ' + pages.length : ''} 頁・${f.name}`;
     }
-    img.src = pages[i].url;
+    mask.hidden = true; // 換頁時先收起舊的遮罩，影像載入後 fit() 會重畫
+    img.src = viewSrc(pages[i]);
   }
   async function ensure(i) {
     if (pages[i].url) return;
@@ -241,17 +335,30 @@ function tvMount(f) {
     p.url = p.box ? cropCanvas(cv, p.box).toDataURL('image/jpeg', 0.92) : p.full;
   }
   // 給 AI 辨識用：前 max 頁（封面、目錄頁）縮成長邊 2000 的 JPEG（base64）
-  TV.images = async max => {
-    const out = [];
-    for (let i = 0; i < Math.min(max, pages.length); i++) {
+  TV.images = async (max, onPage) => { // onPage(已完成頁數, 總頁數)：給辨識進度圈用
+    const out = [], n = Math.min(max, pages.length);
+    for (let i = 0; i < n; i++) {
       await ensure(i);
       const im = await new Promise((ok, no) => { const x = new Image(); x.onload = () => ok(x); x.onerror = () => no(new Error('影像載入失敗')); x.src = pages[i].url; });
       const k = Math.min(1, 2000 / Math.max(im.naturalWidth, im.naturalHeight)), cv = document.createElement('canvas');
       cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
       const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(im, 0, 0, cv.width, cv.height);
       out.push(cv.toDataURL('image/jpeg', 0.9).split(',')[1]);
+      if (onPage) onPage(i + 1, n);
     }
     return out;
+  };
+  // 「本機 OCR 分析+裁切」：cut = {x0,x1} 是「目前裁好的圖」裡要保留的橫向比例，疊加到原本的裁切框上（不寫進瀏覽器記憶，重新開檔就回到自動裁切）
+  TV.applyStrip = async (i, cut) => {
+    const p = pages[i];
+    if (!p || !p.url || cropping || !(cut.x1 > cut.x0)) return;
+    if (!p.full) p.full = p.url;
+    const im = await loadImg(p.full);
+    if (!alive()) return;
+    const b = p.box || { x: 0, y: 0, w: im.naturalWidth, h: im.naturalHeight };
+    const r = { x: Math.round(b.x + cut.x0 * b.w), y: Math.round(b.y), w: Math.round((cut.x1 - cut.x0) * b.w), h: Math.round(b.h) };
+    p.box = r; p.manual = true; p.url = cropCanvas(im, r).toDataURL('image/jpeg', 0.92);
+    if (i === idx) { await setSrc(viewSrc(p)); fit(); }
   };
   (async () => {
     try {
@@ -262,6 +369,7 @@ function tvMount(f) {
         if (!alive()) return;
         pages = Array.from({ length: pdf.numPages }, () => ({ url: '' }));
       } else pages = [{ url: tocUrl(f.name) }];
+      buildThumbs();
       await go(0);
     } catch (e) {
       if (!alive()) return;
@@ -326,7 +434,29 @@ function tocMeta() {
   return meta;
 }
 // 儲存欄位；伺服器會依「刊名-年月-第O期」把 toc/ 裡的檔案改名，這裡同步更新畫面。回傳 {renamed, note}
+// 必填：刊名、年（四位數）、月（1～12）、期。回傳錯誤訊息（空字串＝通過），並把缺的欄位標紅、游標移到第一個
+const TOC_REQUIRED = [
+  ['tmName', '刊名', v => v !== ''],
+  ['tmYear', '年', v => /^\d{4}$/.test(v)],
+  ['tmMonth', '月', v => { const m = v.match(/^(\d{1,2})(?:-(\d{1,2}))?$/); return !!m && +m[1] >= 1 && +m[1] <= 12 && (m[2] === undefined || (+m[2] >= +m[1] && +m[2] <= 12)); }], // 單一月份，或合刊範圍「4-6」
+  ['tmIssue', '期', v => v !== '']
+];
+const TOC_REQUIRED_HINT = { 年: '年（須為四位數字，如 2026）', 月: '月（須為 1～12，合刊可填 4-6）' };
+function tocValidate() {
+  const bad = [];
+  TOC_REQUIRED.forEach(([id, label, ok]) => {
+    const el = $(id), miss = !ok(el.value.trim());
+    el.classList.toggle('req-miss', miss);
+    if (miss) bad.push([el, TOC_REQUIRED_HINT[label] || label]);
+  });
+  if (!bad.length) return '';
+  bad[0][0].focus();
+  return '以下欄位為必填：' + bad.map(b => b[1]).join('、');
+}
+TOC_REQUIRED.forEach(([id]) => $(id).addEventListener('input', () => $(id).classList.remove('req-miss')));
 async function tocSave() {
+  const miss = tocValidate();
+  if (miss) throw new Error(miss);
   const old = TOC.cur, f = TOC.files.find(x => x.name === old);
   const r = parse(await api('uploadToc.php', { action: 'savemeta', f: old, meta: JSON.stringify(tocMeta()) }), {});
   let renamed = false;
@@ -370,16 +500,24 @@ $('tocUpload').onclick = () => {
 /* ---------- AI 辨識：讀封面／目錄頁，自動填入左側欄位（草稿，核對後按「儲存」） ---------- */
 $('tocAi').onclick = async () => {
   if (!TOC.cur || !TV.images) return toast('影像還沒載入完成');
-  const eng = await askEngine(); // 先問：API 分析（Gemini）或本機 OCR 分析（免費），和逐頁核對相同
-  if (!eng) return;
+  const picked = await askEngine({ crop: true }); // 先問：API 分析（Gemini）、本機 OCR 分析（免費），或本機 OCR 分析+裁切
+  if (!picked) return;
+  const eng = picked === 'api' ? 'api' : 'local', withCrop = picked === 'localcrop', file = TOC.cur;
   const btn = $('tocAi'), label = btn.textContent, box = $('tocTable').querySelector('.toc-viewer');
-  btn.disabled = true; btn.textContent = '辨識中…'; btn.classList.add('loading');
+  // 進度圈：分三段。①轉頁面影像 0～25%（照實際完成頁數）②等伺服器辨識 25～92%（伺服器不回報進度，依經過時間估算，越接近越慢、不會提早跑滿）③收到結果 92%，查 ISSN 完成後 100%
+  let timer = null;
+  const setProg = p => { btn.style.setProperty('--p', p); btn.textContent = '辨識中 ' + Math.round(p) + '%'; };
+  btn.disabled = true; btn.classList.add('loading', 'prog'); setProg(2);
   if (box && typeof aiScan === 'function') aiScan(box, true);
   try {
-    const images = await TV.images(2);
+    const images = await TV.images(2, (d, n) => setProg(2 + 23 * d / n));
     const body = new URLSearchParams(); images.forEach(x => body.append('images[]', x)); body.append('name', TOC.cur.replace(/\.[^.]+$/, ''));
     if (eng === 'local') body.append('engine', 'local');
+    if (withCrop) body.append('crop', '1');
+    const t0 = Date.now(), tau = eng === 'local' ? 10000 : 5000; // 本機 OCR 約十幾秒、API 約幾秒
+    setProg(25); timer = setInterval(() => setProg(25 + 67 * (1 - Math.exp(-(Date.now() - t0) / tau))), 200);
     const txt = await api('analyzeToc.php', body);
+    clearInterval(timer); timer = null; setProg(92);
     const a = parse(txt, null), filled = [];
     if (!a || typeof a !== 'object') throw new Error('伺服器回應不是正確的結果（可能執行逾時）：' + String(txt).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120));
     Object.keys(TM).forEach(key => {
@@ -389,8 +527,14 @@ $('tocAi').onclick = async () => {
       el.classList.add('ai-filled'); setTimeout(() => el.classList.remove('ai-filled'), 1800);
     });
     toast(filled.length ? `AI 已填入：${filled.join('、')}${a['刊名校正'] ? `（刊名已依後台校正：${a['刊名校正']}）` : ''}，請核對後按「儲存」` : 'AI 沒有在影像上找到卷期年月資料');
+    if (withCrop && TOC.cur === file) { // 把伺服器裁掉的鄰頁殘影套到預覽（半透明標出）
+      const cuts = a['裁切'] || []; let n = 0;
+      for (let i = 0; i < cuts.length; i++) if (cuts[i] && TV.applyStrip) { await TV.applyStrip(i, cuts[i]); n++; }
+      toast((filled.length ? `AI 已填入：${filled.join('、')}，請核對後按「儲存」。` : 'AI 沒有在影像上找到卷期年月資料。') + (n ? `已裁掉 ${n} 頁的鄰頁殘影（灰色部分），不對可按「✂ 裁切」調整` : '沒有找到需要再裁的鄰頁殘影'));
+    }
     // 封面通常不印 ISSN：讀到刊名、ISSN 還是空的，就用刊名到後台查
     if (!$('tmIssn').value.trim() && $('tmName').value.trim()) await tocFindIssn();
+    setProg(100); await new Promise(ok => setTimeout(ok, 300)); // 讓使用者看到滿圈
   } catch (e) { toast('AI 辨識失敗：' + e.message); }
-  finally { if (box && typeof aiScan === 'function') aiScan(box, false); btn.disabled = false; btn.textContent = label; btn.classList.remove('loading'); }
+  finally { if (timer) clearInterval(timer); if (box && typeof aiScan === 'function') aiScan(box, false); btn.disabled = false; btn.textContent = label; btn.classList.remove('loading', 'prog'); btn.style.removeProperty('--p'); }
 };

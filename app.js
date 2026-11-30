@@ -28,8 +28,17 @@ const api = (ep, data, opts) => {
   if (GEMINI_ENDPOINTS.includes(ep) && !body.has('api_key') && body.get('engine') !== 'local') { const k = getUserKey(); if (k) body.append('api_key', k); }
   const keepalive = !!(opts && opts.keepalive) && body.toString().length < 60000;
   return fetch(ep, { method: 'POST', body, keepalive })
-    .then(r => r.text().then(t => { if (!r.ok) throw new Error(t || r.status); return t; }));
+    .then(r => r.text().then(t => { if (!r.ok) throw new Error(t || r.status); noteModel(ep, t); return t; }));
 };
+// 右上角「目前模型」標示：選分析方式時先顯示（pages.js 的 askEngine），辨識回應帶有 model 時改成實際用到的模型
+function showModel(name) {
+  const el = $('modelName'); if (!el || !name) return;
+  el.textContent = name; el.parentElement.title = '目前使用的辨識模型：' + name;
+}
+function noteModel(ep, text) {
+  if (ep !== 'analyze.php' && ep !== 'analyzeToc.php' && ep !== 'ocrBlocks.php') return;
+  try { const m = JSON.parse(text).model; if (typeof m === 'string' && m) showModel(m); } catch (e) { /* 回應不是 JSON（例如 'ok'）：不更新標示 */ }
+}
 const parse = (t, fallback) => { try { const v = JSON.parse(t); return v == null ? fallback : v; } catch (e) { return fallback; } };
 const imgUrl = (book, label) => 'giveimg.php?b=' + encodeURIComponent(book) + '&p=' + encodeURIComponent(label);
 
@@ -118,8 +127,15 @@ function contains(node, id) { return node.id === id || node.children.some(c => c
 function showNotice(msg) { const n = $('noticePop'); n.querySelector('.notice-body').textContent = msg; n.hidden = false; }
 $('noticePop').querySelector('.notice-x').onclick = () => { $('noticePop').hidden = true; };
 function toast(msg) {
-  const t = $('toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, Math.max(2600, msg.length * 120));
+  // 訊息不會自動消失，要按右邊的 ✕ 才會關閉（新訊息會直接取代舊的）
+  const t = $('toast'), m = document.createElement('span'); m.className = 'toast-msg'; m.textContent = msg;
+  t.replaceChildren(m, toastCloseBtn()); t.hidden = false;
+  clearTimeout(toast.timer);
+}
+function toastCloseBtn() {
+  const x = document.createElement('button'); x.type = 'button'; x.className = 'toast-x'; x.textContent = '✕'; x.title = '關閉訊息'; x.setAttribute('aria-label', '關閉訊息');
+  x.onclick = () => { $('toast').hidden = true; };
+  return x;
 }
 
 const pageSrc = p => imgUrl(issue().id, p.label);

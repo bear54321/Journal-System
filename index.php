@@ -10,8 +10,8 @@ $books = list_books();
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>郭廷以圖書館數位化資料編目工作臺</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="ui.css?v=42">
-<link rel="stylesheet" href="theme.css?v=14">
+<link rel="stylesheet" href="ui.css?v=52">
+<link rel="stylesheet" href="theme.css?v=15">
 <link rel="stylesheet" href="fulltext.css?v=4">
 <script src="theme.js?v=1"></script>
 </head>
@@ -40,7 +40,14 @@ $books = list_books();
     <div class="sb-card">
       <label>資料 <select id="issueSelect"></select></label>
       <label>資料類型 <select id="dataType" title="不同資料類型會套用不同的 AI 辨識規則"><option>一般類型</option><option>期刊</option><option>線裝書</option><option>公報</option><option>報紙</option></select></label>
-      <div class="sb-note">資料存放於伺服器（data/ 與 img/ 資料夾）</div>
+      <div class="sb-note sb-note-default">資料存放於伺服器（data/ 與 img/ 資料夾）</div>
+      <div class="sb-tocdir" id="tocDirBox"><!-- 只在「期刊目次」頁籤顯示 -->
+        <label for="tocDirInput">資料來源資料夾</label>
+        <input type="text" id="tocDirInput" spellcheck="false" placeholder="預設：toc 資料夾" title="輸入電腦上資料夾的完整路徑，例如 D:\掃描\期刊目次；可從檔案總管的「複製為路徑」貼上">
+        <div class="sb-tocdir-btns"><button class="btn primary" type="button" id="tocDirBrowse" title="開啟「選擇資料夾」視窗">選擇資料夾…</button></div>
+        <div class="sb-tocdir-btns"><button class="btn" type="button" id="tocDirApply" title="套用上面輸入的路徑">套用路徑</button><button class="btn" type="button" id="tocDirReset" title="改回本系統的 toc 資料夾">用預設</button></div>
+        <div class="sb-note" id="tocDirNote"></div>
+      </div>
     </div>
   </aside>
   <div class="sb-backdrop" id="sbBackdrop"></div>
@@ -60,6 +67,7 @@ $books = list_books();
         <button class="btn" id="pvToc" type="button" hidden title="用本期的目錄頁，檢查並校正每一篇的欄目標題">用目錄校正欄目</button>
         <button class="btn primary" id="pvBatch" type="button">分析整期</button>
       </div>
+      <div class="model-badge" role="status" title="目前使用的辨識模型：<?= htmlspecialchars(OCR_LOCAL_LABEL) ?>">目前模型：<b id="modelName" data-local="<?= htmlspecialchars(OCR_LOCAL_LABEL) ?>"><?= htmlspecialchars(OCR_LOCAL_LABEL) ?></b></div>
       <div class="theme-switch" role="group" aria-label="外觀">
         <button type="button" data-theme-set="light" aria-pressed="false" title="白底版型" aria-label="白底版型"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span>白底</span></button>
         <button type="button" data-theme-set="dark" aria-pressed="true" title="黑底版型" aria-label="黑底版型"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><span>黑底</span></button>
@@ -110,15 +118,15 @@ $books = list_books();
       <form class="card toc-form" id="tocForm" autocomplete="off">
         <div class="card-head"><h2>編輯目次</h2></div>
         <div class="toc-fields">
-          <label for="tmName">刊名：</label><input type="text" id="tmName">
+          <label for="tmName" class="req">刊名：</label><input type="text" id="tmName" placeholder="必填欄位">
           <label for="tmIssn">ISSN：</label><div class="toc-issn"><div class="toc-issn-row"><input type="text" id="tmIssn" placeholder="非必填欄位"><button class="btn" type="button" id="tmIssnFind" title="用刊名到後台查 ISSN">查詢</button></div><div class="toc-cands" id="tmIssnCands" hidden></div></div>
           <label for="tmStatus">狀態：</label>
           <select id="tmStatus"><option value="">- 請選擇 -</option><?php foreach (TOC_STATUS_OPTIONS as $val => $lab) echo '<option value="' . htmlspecialchars((string)$val) . '">' . htmlspecialchars((string)$lab) . '</option>'; ?></select>
           <label for="tmVol">卷：</label><input type="text" id="tmVol">
-          <label for="tmIssue">期：</label><input type="text" id="tmIssue">
+          <label for="tmIssue" class="req">期：</label><input type="text" id="tmIssue" placeholder="必填欄位">
           <label for="tmNo">號：</label><input type="text" id="tmNo">
-          <label for="tmYear">年：</label><input type="text" id="tmYear">
-          <label for="tmMonth">月：</label><input type="text" id="tmMonth">
+          <label for="tmYear" class="req">年：</label><input type="text" id="tmYear" placeholder="必填欄位（四位數）">
+          <label for="tmMonth" class="req">月：</label><input type="text" id="tmMonth" placeholder="必填欄位（1～12，合刊如 4-6）">
           <span class="lab">附件：</span>
           <div class="toc-attach"><span id="tmAttach"></span></div>
           <span class="lab">新到狀態：</span>
@@ -300,6 +308,7 @@ $books = list_books();
   <div class="dlg-body choices">
     <button class="choice" type="button" id="engApi"><strong>API 分析（Gemini）</strong><span>較準確，能判斷題名、作者、專欄；會耗用 API 額度，需要金鑰。</span></button>
     <button class="choice primary" type="button" id="engLocal"><strong>本機 OCR 分析（free）</strong><span>免費、不連網、不耗額度。以文字位置與「第○節」「目錄」等規則推測篇目與頁碼，較粗略；結果都會標為「待檢查」，請逐頁核對。</span></button>
+    <button class="choice" type="button" id="engLocalCrop" hidden><strong>本機 OCR 分析+裁切（free）</strong><span>免費、不連網。辨識時另外裁掉左右邊緣被裝訂黑影隔開的鄰頁殘影，裁掉的部分不拿來分析；預覽會用半透明標出裁掉的範圍，可用「✂ 裁切」調整。</span></button>
   </div>
   <div class="dlg-foot"><span class="spacer"></span><button class="btn" type="button" id="engCancel">取消</button></div>
 </dialog>
@@ -310,9 +319,9 @@ $books = list_books();
 <div class="toast" id="toast" role="status" hidden></div>
 <div class="notice-pop" id="noticePop" role="alert" hidden><button class="notice-x" type="button" aria-label="關閉提示" title="關閉">×</button><div class="notice-body"></div></div>
 <script>window.BOOKS = <?= json_encode(array_values($books), JSON_UNESCAPED_UNICODE) ?>; window.SERVER_KEY = <?= GEMINI_API_KEY !== '' ? 'true' : 'false' ?>; window.SECTION_BOOKS = <?= json_encode(SECTION_TITLE_BOOKS, JSON_UNESCAPED_UNICODE) ?>; window.SECTION_SUBNUM = <?= json_encode(SECTION_SUBNUM_BOOKS, JSON_UNESCAPED_UNICODE) ?>;</script>
-<script src="app.js?v=26"></script>
-<script src="pages.js?v=51"></script>
+<script src="app.js?v=28"></script>
+<script src="pages.js?v=54"></script>
 <script src="tocqs.js?v=7"></script>
-<script src="toc.js?v=19"></script>
+<script src="toc.js?v=30"></script>
 <script src="fulltext.js?v=4"></script>
 </body></html>
