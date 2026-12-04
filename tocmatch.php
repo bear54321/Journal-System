@@ -160,7 +160,7 @@ function toc_hint_name($hint) {
 // $hint：檔名（不含副檔名）。辨識出的刊名對不上後台、而檔名前面的刊名剛好是後台的刊名時，用檔名的（OCR 常把書法字刊名讀錯，如「學術月刊」→「学求月刊」）
 function toc_apply_journal_match(&$res, $hint = '', $top = '') {
   $hintName = toc_hint_name($hint);
-  if (TOC_SITE_USER === '' || TOC_SITE_PASS === '' || (trim((string)($res['刊名'] ?? '')) === '' && $hintName === '' && $top === '')) return;
+  if (TOC_SITE_USER === '' || TOC_SITE_PASS === '' || (trim((string)($res['刊名'] ?? '')) === '' && trim((string)($res['ISSN'] ?? '')) === '' && $hintName === '' && $top === '')) return; // 只讀到 ISSN 也要查（用它找刊名）
   try {
     site_login();
     // 有 ISSN 就先用 ISSN 找（印出來的 ISSN 比猜出來的刊名可靠，沒有封面、刊名讀錯時也能救回來）

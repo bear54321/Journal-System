@@ -5,7 +5,7 @@ set "PHP="
 set "OPTS="
 if exist "%~dp0php\php.exe" (
   set "PHP=%~dp0php\php.exe"
-  set OPTS=-c "%~dp0php\php.ini" -d extension_dir="%~dp0php\ext" -d curl.cainfo="%~dp0php\cacert.pem" -d openssl.cafile="%~dp0php\cacert.pem"
+  set OPTS=-c "%~dp0php\php.ini" -d extension_dir="%~dp0php\ext" -d extension=intl -d curl.cainfo="%~dp0php\cacert.pem" -d openssl.cafile="%~dp0php\cacert.pem"
 )
 if not defined PHP (
   where php >nul 2>nul

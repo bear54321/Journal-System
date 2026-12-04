@@ -10,7 +10,7 @@ $books = list_books();
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>郭廷以圖書館數位化資料編目工作臺</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="ui.css?v=52">
+<link rel="stylesheet" href="ui.css?v=54">
 <link rel="stylesheet" href="theme.css?v=15">
 <link rel="stylesheet" href="fulltext.css?v=4">
 <script src="theme.js?v=1"></script>
@@ -109,7 +109,8 @@ $books = list_books();
       <button class="btn" type="button" id="tocRefresh">重新整理</button>
       <button class="btn" type="button" id="tocOpen">另開視窗</button>
       <button class="btn" type="button" id="tocAi" title="用 AI 讀取封面／目錄頁，自動填入 ISSN、卷、期、號、年、月">AI 辨識</button>
-      <button class="btn" type="button" id="tocDry" title="登入後台、找期刊、檢查重複，但不儲存">試送（不儲存）</button>
+      <button class="btn" type="button" id="tocBatch" title="勾選要辨識的檔案（一次最多 20 筆）；結果存成草稿，清單以 🤖 標示">批次辨識…</button>
+      <button class="btn" type="button" id="tocDry"title="登入後台、找期刊、檢查重複，但不儲存">試送（不儲存）</button>
       <label class="toc-allowdup" title="預設關閉：後台已有同一期（同期刊、同年、同卷、同期）時不會新增。勾選後會略過這項檢查，後台會多出一筆重複的資料（只能到後台刪除）"><input type="checkbox" id="tocAllowDup"> 允許重複</label>
       <button class="btn primary" type="button" id="tocUpload">上傳目次</button>
     </div>
@@ -119,7 +120,7 @@ $books = list_books();
         <div class="card-head"><h2>編輯目次</h2></div>
         <div class="toc-fields">
           <label for="tmName" class="req">刊名：</label><input type="text" id="tmName" placeholder="必填欄位">
-          <label for="tmIssn">ISSN：</label><div class="toc-issn"><div class="toc-issn-row"><input type="text" id="tmIssn" placeholder="非必填欄位"><button class="btn" type="button" id="tmIssnFind" title="用刊名到後台查 ISSN">查詢</button></div><div class="toc-cands" id="tmIssnCands" hidden></div></div>
+          <label for="tmIssn">ISSN：</label><div class="toc-issn"><div class="toc-issn-row"><input type="text" id="tmIssn" placeholder="非必填欄位"><button class="btn" type="button" id="tmIssnFind" title="用刊名到後台查 ISSN；刊名空白時用 ISSN 帶出刊名">查詢</button></div><div class="toc-cands" id="tmIssnCands" hidden></div></div>
           <label for="tmStatus">狀態：</label>
           <select id="tmStatus"><option value="">- 請選擇 -</option><?php foreach (TOC_STATUS_OPTIONS as $val => $lab) echo '<option value="' . htmlspecialchars((string)$val) . '">' . htmlspecialchars((string)$lab) . '</option>'; ?></select>
           <label for="tmVol">卷：</label><input type="text" id="tmVol">
@@ -322,6 +323,6 @@ $books = list_books();
 <script src="app.js?v=28"></script>
 <script src="pages.js?v=54"></script>
 <script src="tocqs.js?v=7"></script>
-<script src="toc.js?v=30"></script>
+<script src="toc.js?v=36"></script>
 <script src="fulltext.js?v=4"></script>
 </body></html>

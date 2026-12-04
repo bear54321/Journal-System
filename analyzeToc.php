@@ -31,7 +31,8 @@ if (($_POST['engine'] ?? '') === 'local') {
   $res['model'] = OCR_LOCAL_LABEL; // 畫面右上角「目前模型」顯示的名稱（config.php／config.local.php）
   if ($crop) $res['裁切'] = $cuts; // 依頁序；null＝這一頁沒有可裁的。前端套用到預覽
   require_once __DIR__ . '/tocmatch.php';
-  toc_apply_journal_match($res, $hint, toc_top_text($pages)); // 刊名常錯一兩個字：和後台期刊清單比對，校正成正式刊名（並帶出 ISSN）
+  $res['刊名'] = to_trad_offline($res['刊名']) ?: $res['刊名']; // 刊名一律繁體（後台比對得到時，再改成後台的正式刊名）
+  toc_apply_journal_match($res, $hint, toc_top_text($pages));// 刊名常錯一兩個字：和後台期刊清單比對，校正成正式刊名（並帶出 ISSN）
   if (!empty($_POST['debug'])) $res['rows'] = array_map('toc_rows', $pages); // 除錯：OCR 讀到的每一列文字（依頁）
   out_json($res);
 }
@@ -93,5 +94,6 @@ foreach (['ISSN', '刊名', '卷', '期', '號', '年', '月'] as $k) $res[$k] =
 if ($res['ISSN'] !== '' && !preg_match('/^\d{4}-\d{3}[\dXx]$/', $res['ISSN'])) $res['ISSN'] = ''; // 格式不對就不填，避免填入錯誤的 ISSN
 $res['model'] = $used;
 require_once __DIR__ . '/tocmatch.php';
-toc_apply_journal_match($res, $hint); // 刊名和後台期刊清單比對，校正成正式刊名（簡體會轉繁體；並帶出 ISSN）
+$res['刊名'] = to_trad_offline($res['刊名']) ?: $res['刊名']; // 刊名一律繁體
+toc_apply_journal_match($res, $hint);// 刊名和後台期刊清單比對，校正成正式刊名（簡體會轉繁體；並帶出 ISSN）
 out_json($res);

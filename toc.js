@@ -8,8 +8,126 @@ function tocStatusText(s) {
   return s && s.time ? `最近${s.dry ? '試送' : '上傳'}：${s.time}，${s.ok ? '成功' : '失敗'}${s.message ? '：' + s.message : ''}` : '這個檔案尚未上傳過。';
 }
 function tocFillSelect() {
-  $('issueSelect').replaceChildren(new Option('選擇目次檔案', '', false, !TOC.cur), ...TOC.files.map(f => new Option(f.name, f.name, false, f.name === TOC.cur)));
+  $('issueSelect').replaceChildren(new Option('選擇目次檔案', '', false, !TOC.cur), ...TOC.files.map(f => new Option((f.ai ? '🤖 ' : '') + f.name, f.name, false, f.name === TOC.cur)));
 }
+
+/* ---------- 批次 AI 辨識：從目前選的檔案往下，一次最多 20 筆還沒辨識、沒儲存過的；結果存成草稿（不改檔名），清單加 🤖 ---------- */
+const BATCH_MAX = 20;
+// 不開檢視器，直接把檔案前幾頁轉成辨識用的 JPEG（base64）；裁切規則和預覽相同（記住的手動裁切優先，其次自動裁邊）
+async function tocImagesOf(f, max) {
+  const shrink = src => {
+    const w = src.naturalWidth || src.width, h = src.naturalHeight || src.height, k = Math.min(1, 2000 / Math.max(w, h)), cv = document.createElement('canvas');
+    cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(src, 0, 0, cv.width, cv.height);
+    return cv.toDataURL('image/jpeg', 0.9).split(',')[1];
+  };
+  if (f.type !== 'application/pdf') {
+    const im = await new Promise((ok, no) => { const x = new Image(); x.onload = () => ok(x); x.onerror = () => no(new Error('影像載入失敗')); x.src = tocUrl(f.name); });
+    return [shrink(im)];
+  }
+  await loadPdfJs();
+  const pdf = await pdfjsLib.getDocument({ url: tocUrl(f.name), cMapUrl: PDFJS + 'cmaps/', cMapPacked: true }).promise, out = [];
+  try {
+    for (let i = 0; i < Math.min(max, pdf.numPages); i++) {
+      const pg = await pdf.getPage(i + 1), v0 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: Math.min(3, 3200 / Math.max(v0.width, v0.height)) });
+      const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
+      await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+      const sv = crLoad(f.name, i);
+      out.push(shrink(sv ? cropCanvas(cv, { x: sv.x * cv.width, y: sv.y * cv.height, w: sv.w * cv.width, h: sv.h * cv.height }) : autoCrop(cv)));
+    }
+  } finally { pdf.destroy(); }
+  return out;
+}
+// 勾選視窗：回傳要辨識的檔案陣列，取消回傳 null。預設勾好「目前這一筆往下」最多 20 筆沒辨識、沒儲存的；
+// 已儲存的不能選；已辨識（🤖）可以勾選重做（只補空欄位，不覆蓋已有的值）
+function tocBatchPick() {
+  return new Promise(resolve => {
+    const d = make('dialog', 'toc-pick'), head = make('div', 'dlg-head'), body = make('div', 'dlg-body'), foot = make('div', 'dlg-foot');
+    head.append(make('h2', '', '選擇要批次辨識的檔案'));
+    const search = make('input'); search.type = 'search'; search.placeholder = '輸入檔名篩選'; search.setAttribute('aria-label', '輸入檔名篩選');
+    const tools = make('div', 'toc-pick-tools'), listBox = make('div', 'toc-pick-list'), count = make('span', 'toc-pick-count'), ok = make('button', 'btn primary', '開始辨識');
+    const from = Math.max(0, TOC.files.findIndex(f => f.name === TOC.cur));
+    const preset = new Set(TOC.files.slice(from).filter(f => !f.ai && !f.saved).slice(0, BATCH_MAX));
+    const rows = TOC.files.map(f => {
+      const row = make('label', 'toc-pick-row'), box = make('input');
+      box.type = 'checkbox'; box.checked = preset.has(f); box.disabled = !!f.saved;
+      row.append(box, make('span', 'toc-pick-name', f.name), make('span', 'toc-pick-tag', f.saved ? '已儲存' : f.ai ? '🤖 已辨識' : ''));
+      listBox.append(row);
+      return { f, row, box };
+    });
+    const sync = () => {
+      const n = rows.filter(r => r.box.checked).length;
+      count.textContent = `已選 ${n} 筆（一次最多 ${BATCH_MAX} 筆）`; ok.disabled = !n;
+      rows.forEach(r => { r.box.disabled = !!r.f.saved || (!r.box.checked && n >= BATCH_MAX); });
+    };
+    const shown = () => rows.filter(r => !r.row.hidden);
+    const button = (text, fn) => { const b = make('button', 'btn', text); b.type = 'button'; b.onclick = fn; return b; };
+    tools.append(search,
+      button('勾選前 20 筆未辨識', () => { rows.forEach(r => { r.box.checked = false; }); shown().filter(r => !r.f.ai && !r.f.saved).slice(0, BATCH_MAX).forEach(r => { r.box.checked = true; }); sync(); }),
+      button('全部取消', () => { rows.forEach(r => { r.box.checked = false; }); sync(); }));
+    search.oninput = () => { const q = search.value.trim().toLowerCase(); rows.forEach(r => { r.row.hidden = !!q && !r.f.name.toLowerCase().includes(q); }); };
+    listBox.onchange = sync;
+    body.append(tools, listBox, make('p', 'toc-pick-note', '一筆約需數秒到半分鐘；結果存成草稿（不改檔名），請逐筆核對後按「儲存」。進行中可按「停止」。'));
+    let result = null;
+    ok.type = 'button'; ok.onclick = () => { result = rows.filter(r => r.box.checked).map(r => r.f); d.close(); };
+    foot.append(count, make('span', 'spacer'), button('取消', () => d.close()), ok);
+    d.onclose = () => { d.remove(); resolve(result); };
+    d.append(head, body, foot); document.body.append(d); sync(); d.showModal();
+    const first = rows.find(r => r.box.checked); if (first) first.row.scrollIntoView({ block: 'start' });
+  });
+}
+let tocBatchStop = null;// 批次進行中＝物件；{ stop: true } 表示使用者要求停止
+async function tocBatch() {
+  const btn = $('tocBatch');
+  if (tocBatchStop) { tocBatchStop.stop = true; btn.textContent = '停止中…'; return; }
+  if (!TOC.files.length) return toast('目前的資料夾沒有可辨識的檔案');
+  const list = await tocBatchPick(); // 使用者勾選要辨識哪些檔案
+  if (!list) return;
+  const picked = await askEngine({ crop: true });
+  if (!picked) return;
+  const state = tocBatchStop = { stop: false };
+  const label = btn.textContent; let done = 0, failed = 0, streak = 0, lastErr = '';
+  $('tocAi').disabled = true;
+  // 進度圈（和單筆 AI 辨識同一套樣式）：整批的百分比 =（已完成筆數＋目前這筆的估計進度）÷ 總筆數；按鈕仍可按（停止）
+  let i = 0, t0 = Date.now();
+  const tau = picked === 'api' ? 5000 : 10000;
+  const tick = () => {
+    if (i >= list.length) return;
+    const p = Math.min(99, 100 * (i + 0.92 * (1 - Math.exp(-(Date.now() - t0) / tau))) / list.length);
+    btn.style.setProperty('--p', p);
+    btn.textContent = state.stop ? `停止中… ${Math.round(p)}%` : `停止（${i + 1}/${list.length}）${Math.round(p)}%`;
+    $('tocStatus').textContent = `批次辨識中 ${i + 1}/${list.length}（${Math.round(p)}%）：${list[i].name}`; // 切換檔案會清掉狀態列，所以每次都重寫
+  };
+  btn.classList.add('loading', 'prog', 'stoppable');
+  const timer = setInterval(tick, 200);
+  try {
+    for (i = 0; i < list.length && !state.stop; i++) {
+      const f = list[i];
+      t0 = Date.now(); tick();
+      try {
+        const images = await tocImagesOf(f, 2);
+        const body = new URLSearchParams(); images.forEach(x => body.append('images[]', x)); body.append('name', f.name.replace(/\.[^.]+$/, ''));
+        if (picked !== 'api') body.append('engine', 'local');
+        if (picked === 'localcrop') body.append('crop', '1');
+        const a = parse(await api('analyzeToc.php', body), null);
+        if (!a || typeof a !== 'object') throw new Error('伺服器回應不是正確的結果');
+        const meta = {}; Object.keys(TM).forEach(k => { if (k !== '狀態' && a[k]) meta[k] = String(a[k]); });
+        f.draft = parse(await api('uploadToc.php', { action: 'aidraft', f: f.name, meta: JSON.stringify(meta), model: a.model || '' }), meta);
+        f.ai = true; done++; streak = 0; tocFillSelect();
+        if (TOC.cur === f.name) { const r = parse(await api('uploadToc.php', { action: 'info', f: f.name }), {}); tocFillForm(r.meta, f); }
+      } catch (e) {
+        failed++; streak++; lastErr = e.message;
+        if (streak >= 3) break; // 連續失敗多半是服務、金鑰或額度問題，不要繼續打
+      }
+    }
+  } finally {
+    clearInterval(timer); btn.classList.remove('loading', 'prog', 'stoppable'); btn.style.removeProperty('--p');
+    tocBatchStop = null; btn.textContent = label;$('tocAi').disabled = !TOC.cur;
+    const msg = `批次辨識${state.stop ? '已停止' : streak >= 3 ? '因連續失敗而中止' : '完成'}：成功 ${done} 筆${failed ? `、失敗 ${failed} 筆（${lastErr.slice(0, 80)}）` : ''}。清單有 🤖 的請逐筆核對後按「儲存」。`;
+    $('tocStatus').textContent = msg; toast(msg);
+  }
+}
+$('tocBatch').onclick = tocBatch;
 function tocFillForm(m, f) {
   m = m || {};
   Object.keys(TM).forEach(k => { $(TM[k]).value = m[k] || ''; $(TM[k]).disabled = !f; });
@@ -132,8 +250,35 @@ function autoBox(cv) {
     let cutL = -1, cutR = -1;
     for (let x = x0; x < x0 + bw * 0.35; x++) if (thin.has(x)) cutL = x;
     for (let x = x1 - 1; x >= x1 - bw * 0.35; x--) if (thin.has(x)) cutR = x;
+    // 歪斜的細線（書本裝訂邊、鄰頁邊緣常斜 1% 左右，逐欄看每欄都不到門檻）：上面沒找到直線的那一側，
+    // 再沿斜率 ±3% 掃一次。為了不誤認文字欄或欄間線，要幾乎貫穿全高（≥ 85%）、兩旁明顯較淡
+    const mid = (y0 + y1) / 2;
+    const along = (x, slope) => {
+      let c = 0, n = 0;
+      for (let y = y0; y < y1; y += 2) {
+        const xx = Math.round(x + slope * (y - mid)); n++;
+        for (let d = -1; d <= 1; d++) if (xx + d >= x0 && xx + d < x1 && gray[y * aw + xx + d] < INK) { c++; break; }
+      }
+      return c / n;
+    };
+    const slanted = (from, to) => { // 回傳找到的線在各高度佔到的最左、最右欄 [lo, hi]，由左到右
+      const found = [];
+      for (let i = -12; i <= 12; i++) {
+        const slope = i * 0.0025, reach = Math.abs(slope) * (y1 - y0) / 2;
+        for (let x = from; x < to; x++) {
+          if (along(x, slope) < 0.85) continue;
+          if (along(x - 6, slope) < 0.4 || along(x + 6, slope) < 0.4) {
+            if (along(x - side, slope) < 0.4 && along(x + side, slope) < 0.4) found.push([Math.floor(x - reach), Math.ceil(x + reach)]);
+          }
+        }
+      }
+      return found;
+    };
+    if (cutL < 0) slanted(x0 + side, Math.floor(x0 + bw * 0.35)).forEach(l => { cutL = Math.max(cutL, l[1]); });
+    if (cutR < 0) { const r = slanted(Math.ceil(x1 - bw * 0.35), x1 - side); if (r.length) cutR = Math.min(...r.map(l => l[0])); }
     if (cutL >= 0) x0 = cutL + 2;
     if (cutR >= 0) x1 = cutR - 1;
+    const px0 = x0, px1 = x1, py0 = y0, py1 = y1; // 紙面範圍（黑邊、鄰頁已去掉），下面補足 A4 比例時不超出它
     // 3) 墨跡外框（忽略零星雜點：一列／欄至少要有 3 個墨點）
     const ink = (x, y) => gray[y * aw + x] < INK;
     const rowHas = y => { let c = 0; for (let x = x0; x < x1; x++) if (ink(x, y) && ++c >= 3) return true; return false; };
@@ -146,6 +291,13 @@ function autoBox(cv) {
     if (tx1 - tx0 < aw * 0.2 || ty1 - ty0 < ah * 0.2) return null; // 外框太小，判斷不可靠
     const pad = Math.round(Math.max(aw, ah) * 0.02);
     x0 = Math.max(x0, tx0 - pad); x1 = Math.min(x1, tx1 + pad); y0 = Math.max(y0, ty0 - pad); y1 = Math.min(y1, ty1 + pad);
+    // 4) 往外補成 A4 長寬比（直式 1:√2；紙面是橫式的跨頁就用 √2:1），只放大不縮小、不超出紙面。
+    //    避免只剩中間一條字（直排封面刊名、欄位窄的目次）。紙面本身不是 A4 時，最多就補到整張紙
+    const ratio = px1 - px0 > py1 - py0 ? Math.SQRT2 : Math.SQRT1_2; // 寬 ÷ 高
+    const grow = (a, b, size, lo, hi) => { const w = Math.min(hi - lo, Math.max(b - a, Math.round(size))); const s = Math.max(lo, Math.min(hi - w, Math.round((a + b - w) / 2))); return [s, s + w]; };
+    // 紙面不夠寬／不夠高、補不成 A4：直接保留整張紙面（不要只留一半的邊）
+    if ((x1 - x0) / (y1 - y0) < ratio) { if ((y1 - y0) * ratio > px1 - px0) { x0 = px0; x1 = px1; y0 = py0; y1 = py1; } else [x0, x1] = grow(x0, x1, (y1 - y0) * ratio, px0, px1); }
+    else { if ((x1 - x0) / ratio > py1 - py0) { x0 = px0; x1 = px1; y0 = py0; y1 = py1; } else [y0, y1] = grow(y0, y1, (x1 - x0) / ratio, py0, py1); }
     if (x0 <= 0 && y0 <= 0 && x1 >= aw && y1 >= ah) return null; // 沒有可裁的
     const sx = Math.floor(x0 / k), sy = Math.floor(y0 / k), sw = Math.min(W - sx, Math.ceil((x1 - x0) / k)), sh = Math.min(H - sy, Math.ceil((y1 - y0) / k));
     return { x: sx, y: sy, w: sw, h: sh };
@@ -382,13 +534,16 @@ async function tocShow() {
   const box = $('tocTable'), f = TOC.files.find(x => x.name === TOC.cur);
   $('tocInfo').textContent = f ? f.name : ''; $('tocStatus').textContent = '';
   ['tocOpen', 'tocUpload', 'tocDry', 'tocAi'].forEach(id => { $(id).disabled = !f; });
-  tocFillForm(null, f);
+  // 有 AI 草稿就先填上：批次辨識進行中，下面的 info 請求要排隊等伺服器（php -S 一次只處理一個），欄位會空白很久
+  tocFillForm(f && f.draft && !f.saved ? f.draft : null, f);
   if (!f) { box.replaceChildren(make('div', 'toc-empty', TOC.files.length ? '請從左側「資料」選擇目次檔案' : 'toc 資料夾裡沒有圖檔或 PDF')); return; }
   tvMount(f);
   try {
     const r = parse(await api('uploadToc.php', { action: 'info', f: f.name }), {});
     if (TOC.cur !== f.name) return;
     tocFillForm(r.meta, f); $('tocStatus').textContent = tocStatusText(r.upload);
+    const m = r.meta || {};
+    if (m['AI辨識'] && !m['建立時間']) $('tocStatus').textContent = `🤖 AI 辨識草稿（${m['AI辨識']}${m['AI模型'] ? '，' + m['AI模型'] : ''}），請核對後按「儲存」。` + $('tocStatus').textContent;
   } catch (e) {}
 }
 
@@ -410,18 +565,18 @@ function tocSetIssn(it) {
 }
 // 回傳 true 表示 ISSN 欄位已填好
 async function tocFindIssn() {
-  const name = $('tmName').value.trim(), btn = $('tmIssnFind'), cands = $('tmIssnCands');
-  if (!name) { toast('請先填寫刊名，才能到後台查 ISSN'); return false; }
+  const name = $('tmName').value.trim(), issn = $('tmIssn').value.trim(), btn = $('tmIssnFind'), cands = $('tmIssnCands');
+  if (!name && !issn) { toast('請先填寫刊名或 ISSN，才能到後台查詢'); return false; }
   btn.disabled = true; btn.textContent = '查詢中…'; cands.hidden = true; cands.replaceChildren();
   try {
-    const txt = await api('lookupJournal.php', { title: name });
+    const txt = await api('lookupJournal.php', name ? { title: name } : { issn }); // 刊名空白而有 ISSN：反過來用 ISSN 帶出刊名
     const d = parse(txt, { items: [] }), items = (d.items || []).filter(x => x.issn);
-    if (!items.length) { toast(d.items && d.items.length ? '後台有這本期刊，但沒有登錄 ISSN' : '後台找不到「' + name + '」：請確認刊名（後台用繁體），或直接輸入 ISSN'); return false; }
+    if (!items.length) { toast(!name ? '後台找不到 ISSN「' + issn + '」的期刊：請核對 ISSN，或直接輸入刊名' : d.items && d.items.length ? '後台有這本期刊，但沒有登錄 ISSN' : '後台找不到「' + name + '」：請確認刊名（後台用繁體），或直接輸入 ISSN'); return false; }
     if (items.length === 1) { tocSetIssn(items[0]); if (d.note) showNotice(d.note); return true; } // 改用最佳比對時，說明採用了哪一本與相似度
     items.forEach(it => { const b2 = make('button', 'btn', it.title + '・' + it.issn); b2.type = 'button'; b2.onclick = () => tocSetIssn(it); cands.append(b2); });
     cands.hidden = false; toast(d.note || ('後台有 ' + items.length + ' 本符合，請選一本'));
     return false;
-  } catch (e) { toast('查詢 ISSN 失敗：' + e.message); return false; }
+  } catch (e) { toast('到後台查詢失敗：' + e.message); return false; }
   finally { btn.disabled = false; btn.textContent = '查詢'; }
 }
 $('tmIssnFind').onclick = tocFindIssn;
@@ -532,8 +687,13 @@ $('tocAi').onclick = async () => {
       for (let i = 0; i < cuts.length; i++) if (cuts[i] && TV.applyStrip) { await TV.applyStrip(i, cuts[i]); n++; }
       toast((filled.length ? `AI 已填入：${filled.join('、')}，請核對後按「儲存」。` : 'AI 沒有在影像上找到卷期年月資料。') + (n ? `已裁掉 ${n} 頁的鄰頁殘影（灰色部分），不對可按「✂ 裁切」調整` : '沒有找到需要再裁的鄰頁殘影'));
     }
+    const cur = TOC.files.find(x => x.name === file); // 記下「做過 AI 辨識」，清單顯示 🤖（欄位已有值的不覆蓋）
+    if (cur && filled.length) {
+      const meta = {}; filled.forEach(k => { meta[k] = $(TM[k]).value; });
+      try { cur.draft = parse(await api('uploadToc.php', { action: 'aidraft', f: file, meta: JSON.stringify(meta), model: a.model || '' }), meta); cur.ai = true; tocFillSelect(); } catch (e) { /* 記號寫不進去不影響辨識結果 */ }
+    }
     // 封面通常不印 ISSN：讀到刊名、ISSN 還是空的，就用刊名到後台查
-    if (!$('tmIssn').value.trim() && $('tmName').value.trim()) await tocFindIssn();
+    if (!$('tmIssn').value.trim() !== !$('tmName').value.trim()) await tocFindIssn(); // 刊名、ISSN 只有一個有值：到後台帶出另一個
     setProg(100); await new Promise(ok => setTimeout(ok, 300)); // 讓使用者看到滿圈
   } catch (e) { toast('AI 辨識失敗：' + e.message); }
   finally { if (timer) clearInterval(timer); if (box && typeof aiScan === 'function') aiScan(box, false); btn.disabled = false; btn.textContent = label; btn.classList.remove('loading', 'prog'); btn.style.removeProperty('--p'); }
