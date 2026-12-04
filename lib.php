@@ -291,6 +291,18 @@ function ensure_initial($book) {
 
 // 全形數字 ０-９ 轉半形（其他字元不動）。全站只有這一份，前端對應的是 app.js 的 toHalfWidth()
 // （eval/tools/check-conventions.js 會檢查；兩邊的結果由 eval/tools/check-numerals.js 用同一張案例表比對）
+// 刊名簡轉繁（離線，用 PHP intl 的 ICU 對照；start.bat 以 -d extension=intl 啟用）。沒有漢字的原樣回傳；
+// 沒有 intl 時回空字串（呼叫端自行決定後備做法）。ICU 逐詞轉換偶有不合刊名習慣的字，列在下面改回來
+function to_trad_offline($s) {
+  $s = (string)$s;
+  if (!preg_match('/\p{Han}/u', $s)) return $s;
+  if (!class_exists('Transliterator')) return '';
+  static $tr = false;
+  if ($tr === false) $tr = Transliterator::create('Simplified-Traditional') ?: Transliterator::create('Hans-Hant');
+  $t = $tr ? $tr->transliterate($s) : false;
+  return is_string($t) && $t !== '' ? str_replace(['博採'], ['博采'], $t) : '';
+}
+
 function to_halfwidth_digits($s) {
   return strtr((string)$s, ['０'=>'0','１'=>'1','２'=>'2','３'=>'3','４'=>'4','５'=>'5','６'=>'6','７'=>'7','８'=>'8','９'=>'9']);
 }

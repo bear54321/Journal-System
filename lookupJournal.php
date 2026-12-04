@@ -10,12 +10,21 @@ require_post();
 require_once __DIR__ . '/tocsite.php';
 
 $title = trim((string)($_POST['title'] ?? ''));
-if ($title === '' || mb_strlen($title) > 80) out('請先填寫刊名', 400);
+$issn = strtoupper(trim((string)($_POST['issn'] ?? ''))); // 只給 ISSN（刊名空白）時：反過來用 ISSN 查後台刊名
+$byIssn = $title === '' && $issn !== '';
+if ($byIssn && !preg_match('/^\d{4}-?\d{3}[\dX]$/', $issn)) out('ISSN 格式不正確（例如 0003-0279）', 400);
+if (!$byIssn && ($title === '' || mb_strlen($title) > 80)) out('請先填寫刊名或 ISSN', 400);
 if (TOC_SITE_USER === '' || TOC_SITE_PASS === '') out('尚未設定後台帳密（請在 config.local.php 設定 TOC_SITE_USER、TOC_SITE_PASS）', 400);
 require_curl();
 
 try {
   site_login();
+  if ($byIssn) {
+    require_once __DIR__ . '/tocmatch.php';
+    $want = str_replace('-', '', $issn); $items = [];
+    foreach (site_all_journals() as $r) if ($r['title'] !== '' && str_replace('-', '', strtoupper($r['issn'])) === $want) $items[] = $r;
+    out_json(['items' => array_slice($items, 0, 8), 'note' => count($items) > 1 ? '後台有 ' . count($items) . ' 本使用這個 ISSN，請選一本' : '']);
+  }
   $han = (bool)preg_match('/\p{Han}/u', $title);
   // 中文刊名去掉所有空白；英文刊名要保留單字間的空白（後台是依原字串查，去掉空白就查不到）
   $clean = preg_replace('/[《》「」]+/u', '', $title);

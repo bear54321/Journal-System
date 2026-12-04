@@ -147,7 +147,13 @@ $files = toc_files($dir, $TYPES);
 
 if ($action === 'list') {
   $list = [];
-  foreach ($files as $f => $t) $list[] = ['name' => $f, 'size' => filesize($dir . DIRECTORY_SEPARATOR . $f), 'type' => $t];
+  $all = read_json_file($dir . DIRECTORY_SEPARATOR . '.meta.json', []);
+  // ai：做過 AI 辨識（清單顯示 🤖）；saved：已人工按過「儲存」
+  foreach ($files as $f => $t) {
+    $item = ['name' => $f, 'size' => filesize($dir . DIRECTORY_SEPARATOR . $f), 'type' => $t, 'ai' => !empty($all[$f]['AI辨識']), 'saved' => !empty($all[$f]['建立時間'])];
+    if ($item['ai'] && !$item['saved']) $item['draft'] = $all[$f]; // 草稿欄位：畫面不用另外查就能先填上
+    $list[] = $item;
+  }
   out_json($list);
 }
 
@@ -189,11 +195,30 @@ const TOC_META_FIELDS = ['刊名', 'ISSN', '狀態', '卷', '期', '號', '年',
 $allMeta = read_json_file($metaPath, []);
 if ($action === 'status') out_json($log[$name] ?? new stdClass());
 if ($action === 'info') out_json(['meta' => $allMeta[$name] ?? new stdClass(), 'upload' => $log[$name] ?? new stdClass()]);
+// AI 辨識草稿：只記欄位和「做過 AI 辨識」的時間，不改檔名、不算已儲存；已經有值的欄位不覆蓋（人工填的優先）
+if ($action === 'aidraft') {
+  require_post();
+  $in = read_json_post('meta');
+  $note = clean_text(mb_substr(trim((string)($_POST['model'] ?? '')), 0, 80));
+  $merged = [];
+  with_lock($dir, function () use ($metaPath, $name, $in, $note, &$merged) {
+    $a = read_json_file($metaPath, []); $m = $a[$name] ?? [];
+    foreach (['刊名', 'ISSN', '卷', '期', '號', '年', '月'] as $k) {
+      if (!empty($m[$k]) || !isset($in[$k]) || !is_scalar($in[$k])) continue;
+      $v = clean_text(trim((string)$in[$k]));
+      if ($v !== '') $m[$k] = $k === '刊名' ? (to_trad_offline($v) ?: $v) : $v;
+    }
+    $m['AI辨識'] = date('Y-m-d H:i:s'); $m['AI模型'] = $note;
+    $a[$name] = $m; write_json_file($metaPath, $a); $merged = $m;
+  });
+  out_json($merged); // 回傳合併後的草稿，畫面直接拿來填欄位
+}
 if ($action === 'savemeta') {
   require_post();
   $in = read_json_post('meta');
   $m = $allMeta[$name] ?? [];
   foreach (TOC_META_FIELDS as $k) if (isset($in[$k]) && is_scalar($in[$k])) $m[$k] = clean_text(trim((string)$in[$k]));
+  if (!empty($m['刊名'])) $m['刊名'] = to_trad_offline($m['刊名']) ?: $m['刊名']; // 刊名一律存繁體（手動輸入、框選填入的也一樣）
   $now = date('Y-m-d H:i:s');
   if (empty($m['建立時間'])) { $m['建立者'] = $who; $m['建立時間'] = $now; }
   unset($m['更新者'], $m['更新時間']); // 這個系統只「新增」目次到後台，不會更新後台的資料，所以更新者／更新時間一律留空
