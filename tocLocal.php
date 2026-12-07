@@ -128,7 +128,7 @@ function toc_local_parse($pages, $hint) {
   $mon = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
   $season = 'spring|summer|autumn|fall|winter';
   $rn = '(\d{1,4}|[IVXLCDM]{1,8})';
-  $pairs = []; $seasonYear = ''; $numYear = '';
+  $pairs = []; $seasons = []; $numYear = ''; // $seasons：[年, 季節]
   foreach ($head as $ln) {
     if (mb_strlen($ln) > 90) continue; // 太長的列是文章標題或內文
     $hasVol = preg_match('/\bvol(?:ume)?\b/i', $ln); $hasYear = preg_match('/\b(?:19|20)\d\d\b/', $ln);
@@ -143,8 +143,9 @@ function toc_local_parse($pages, $hint) {
     // 英文月份＋年：September 2026、Aug. 2026、August, 2026
     if (preg_match_all('/\b(' . $mon . ')\.?,?\s*((?:19|20)\d\d)\b/i', $ln, $mm, PREG_SET_ORDER))
       foreach ($mm as $x) $pairs[] = [$x[2], (string)toc_month_num($x[1])];
-    // 季節＋年：Summer 2026、(Winter 2026)：只有年，沒有月
-    if ($seasonYear === '' && preg_match('/\b(?:' . $season . ')\b[^0-9]{0,3}((?:19|20)\d\d)\b/i', $ln, $m)) $seasonYear = $m[1];
+    // 季節＋年：Summer 2026、(Winter 2026)、Fall/Winter 2026
+    if (preg_match('/\b(' . $season . ')\b(?:\s*[\/&–—-]\s*(' . $season . ')\b)?[^0-9]{0,3}((?:19|20)\d\d)\b/iu', $ln, $m))
+      $seasons[] = [$m[3], implode('/', array_map(function ($w) { return ucfirst(strtolower($w)); }, array_filter([$m[1], $m[2]])))];
   }
 
   // 年月：「2026年第3期」「2026年5月15日出版」要，「1974年4月創刊」不要
@@ -154,13 +155,17 @@ function toc_local_parse($pages, $hint) {
   if (preg_match_all('/((?:19|20)\d\d)年(\d{1,2})月(?!創刊|创刊)/u', $all, $mm, PREG_SET_ORDER)) foreach ($mm as $m) if ((int)$m[2] >= 1 && (int)$m[2] <= 12) $cnPairs[] = [$m[1], (string)(int)$m[2]];
   if ($year === '' && $cnPairs) $year = end($cnPairs)[0];
   if ($year === '' && preg_match('/民國(\d{2,3})年/u', $all, $m)) $year = (string)((int)$m[1] + 1911);
-  // 英文年月只看頁首的列（上面 $head 迴圈已收集到 $pairs／$seasonYear／$numYear）；中文年月優先
+  // 英文年月只看頁首的列（上面 $head 迴圈已收集到 $pairs／$seasons／$numYear）；中文年月優先
   if ($cnPairs) $pairs = $cnPairs;
   elseif ($year === '' && $pairs) $year = end($pairs)[0]; // 英文月份取最後一個（通常是本期的出版月）
-  if ($year === '' && $seasonYear !== '') $year = $seasonYear; // Summer 2026：只有年，月留空
+  // 中文季節：「2026年春季號」「2026年秋之卷」「2026夏」（要緊接在年後面，「2026年春節」不算）
+  foreach ($lines as $l) if (preg_match('/((?:19|20)\d\d)年?[·・.]?([春夏秋冬](?:[\/、-]?[春夏秋冬])?)(?:季|之?卷|號|号|刊|合刊|[)）]?$)/u', preg_replace('/\s+/u', '', to_halfwidth_digits($l)), $m))
+    array_unshift($seasons, [$m[1], preg_replace('/[\/、-]/u', '', $m[2])]);
+  if ($year === '' && $seasons) $year = $seasons[0][0];
   if ($year === '' && $numYear !== '') $year = $numYear;       // Number 3, 2026
   $res['年'] = $year;
   foreach ($pairs as $p) if ($p[0] === $year) $res['月'] = $p[1]; // 同一年有好幾個月份時取最後一個（通常是出版日期）
+  if ($res['月'] === '') foreach ($seasons as $p) if ($p[0] === $year) { $res['月'] = $p[1]; break; } // 沒有數字月份時填季節
   // 檔名「刊名-202607-第7期」「…-第54卷第3期」：影像上讀不到卷期時用檔名的（目錄頁常沒印卷期）
   if ($res['期'] === '' && preg_match('/第(\d+)期/u', $hint, $hm)) $res['期'] = (string)(int)$hm[1];
   if ($res['卷'] === '' && preg_match('/第(\d+)卷/u', $hint, $hm)) $res['卷'] = (string)(int)$hm[1];
@@ -172,6 +177,11 @@ function toc_local_parse($pages, $hint) {
   if (($res['年'] === '' || $res['月'] === '') && preg_match('/(20\d\d|19\d\d)(0[1-9]|1[0-2])/', $hint, $m)) { // 影像上沒有的，用檔名的 YYYYMM
     if ($res['年'] === '') $res['年'] = $m[1];
     if ($res['月'] === '') $res['月'] = (string)(int)$m[2];
+  }
+  $sw = '(?:spring|summer|autumn|fall|winter)'; // 檔名「刊名-2026春-第1期」「…-2026Fall-Winter-…」
+  if ($res['月'] === '' && preg_match('/-((?:19|20)\d\d)([春夏秋冬]{1,2}|' . $sw . '(?:-' . $sw . ')?)(?=-|$)/iu', $hint, $m) && ($res['年'] === '' || $res['年'] === $m[1])) {
+    $res['年'] = $m[1];
+    $res['月'] = str_replace('-', '/', $m[2]);
   }
 
   // 刊名：封面（第一頁）上「字最大」的刊名候選。漢字候選和英文（拉丁字母）候選各挑一個，字較大的當刊名：

@@ -127,7 +127,7 @@ $books = list_books();
           <label for="tmIssue" class="req">期：</label><input type="text" id="tmIssue" placeholder="必填欄位">
           <label for="tmNo">號：</label><input type="text" id="tmNo">
           <label for="tmYear" class="req">年：</label><input type="text" id="tmYear" placeholder="必填欄位（四位數）">
-          <label for="tmMonth" class="req">月：</label><input type="text" id="tmMonth" placeholder="必填欄位（1～12，合刊如 4-6）">
+          <label for="tmMonth" class="req">月：</label><input type="text" id="tmMonth" maxlength="30" placeholder="必填欄位（1～12、4-6、春、Spring）">
           <span class="lab">附件：</span>
           <div class="toc-attach"><span id="tmAttach"></span></div>
           <span class="lab">新到狀態：</span>
@@ -322,7 +322,7 @@ $books = list_books();
 <script>window.BOOKS = <?= json_encode(array_values($books), JSON_UNESCAPED_UNICODE) ?>; window.SERVER_KEY = <?= GEMINI_API_KEY !== '' ? 'true' : 'false' ?>; window.SECTION_BOOKS = <?= json_encode(SECTION_TITLE_BOOKS, JSON_UNESCAPED_UNICODE) ?>; window.SECTION_SUBNUM = <?= json_encode(SECTION_SUBNUM_BOOKS, JSON_UNESCAPED_UNICODE) ?>;</script>
 <script src="app.js?v=28"></script>
 <script src="pages.js?v=54"></script>
-<script src="tocqs.js?v=7"></script>
-<script src="toc.js?v=36"></script>
+<script src="tocqs.js?v=8"></script>
+<script src="toc.js?v=37"></script>
 <script src="fulltext.js?v=4"></script>
 </body></html>
