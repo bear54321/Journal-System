@@ -228,13 +228,21 @@ if ($action === 'savemeta') {
   // 中文刊名去掉所有空白；英文刊名保留單字間的空白（壓成一個），檔名才讀得懂
   $jn = trim(preg_replace('/[《》「」\\\\\/:*?"<>|]+/u', '', preg_replace('/\s+/u', preg_match('/\p{Han}/u', $jn0) ? '' : ' ', $jn0)));
   $yy = (string)($m['年'] ?? ''); $pp = (string)($m['期'] ?? '');
-  // 月：單一月份 1～12，或合刊範圍「4-6」（檔名用範圍的第一個月）
-  $okMonth = preg_match('/^(\d{1,2})(?:-(\d{1,2}))?$/', (string)($m['月'] ?? ''), $mm) && (int)$mm[1] >= 1 && (int)$mm[1] <= 12
-    && (!isset($mm[2]) || ((int)$mm[2] >= (int)$mm[1] && (int)$mm[2] <= 12));
-  // 刊名、年（四位）、月（1～12 或範圍）、期為必填；畫面上已先檢查，這裡再擋一次
-  if ($jn === '' || !preg_match('/^\d{4}$/', $yy) || !$okMonth || $pp === '') out('刊名、年（四位數）、月（1～12，合刊可填 4-6）、期為必填欄位，請填齊後再儲存', 400);
+  // 月：單一月份 1～12、合刊範圍「4-6」（檔名用範圍的第一個月），或季節等文字（春、Spring；檔名照寫）
+  $month = mb_substr(to_halfwidth_digits((string)($m['月'] ?? '')), 0, 30);
+  $month = preg_replace('/^(\d{1,2}(?:-\d{1,2})?)月$/u', '$1', $month); // 「6月」存成「6」
+  if (isset($m['月'])) $m['月'] = $month;
+  $isNum = preg_match('/^[\d\s~～－–—-]*$/u', $month); // 只有數字和連接號的，要是合理的月份
+  $mm = [];
+  $okMonth = $isNum
+    ? preg_match('/^(\d{1,2})(?:-(\d{1,2}))?$/', $month, $mm) && (int)$mm[1] >= 1 && (int)$mm[1] <= 12 && (!isset($mm[2]) || ((int)$mm[2] >= (int)$mm[1] && (int)$mm[2] <= 12))
+    : $month !== '';
+  // 檔名裡的月：數字補成兩位；文字去掉檔名不能用的符號和空白，「/」改成「-」（Spring/Summer → Spring-Summer）
+  $fileMonth = $isNum ? sprintf('%02d', (int)($mm[1] ?? 0)) : preg_replace('/[\\\\:*?"<>|\s]+/u', '', str_replace('/', '-', $month));
+  // 刊名、年（四位）、月、期為必填；畫面上已先檢查，這裡再擋一次
+  if ($jn === '' || !preg_match('/^\d{4}$/', $yy) || !$okMonth || $pp === '') out('刊名、年（四位數）、月（數字須為 1～12，合刊可填 4-6；也可填春、Spring 等文字）、期為必填欄位，請填齊後再儲存', 400);
   if ($jn !== '' && preg_match('/^\d{4}$/', $yy) && $okMonth && $pp !== '') {
-    $cand = sprintf('%s-%s%02d-第%s期.%s', mb_substr($jn, 0, 80), $yy, (int)$mm[1], preg_replace('/[\\\\\/:*?"<>|\s]+/u', '', $pp), strtolower(pathinfo($name, PATHINFO_EXTENSION)));
+    $cand = sprintf('%s-%s%s-第%s期.%s', mb_substr($jn, 0, 80), $yy, $fileMonth, preg_replace('/[\\\\\/:*?"<>|\s]+/u', '', $pp), strtolower(pathinfo($name, PATHINFO_EXTENSION)));
     if ($cand !== $name) {
       if (strcasecmp($cand, $name) !== 0 && file_exists($dir . DIRECTORY_SEPARATOR . $cand)) $note = '已有同名檔案「' . $cand . '」，這個檔案沒有改名';
       else $newName = $cand;
@@ -305,7 +313,7 @@ try {
   if ($dupId && !$allowDup) throw new RuntimeException("後台已有這一期（itemId {$dupId}），不重複新增（若確定要再新增一筆，請勾選「允許重複」）");
   $dupNote = $dupId ? "（注意：後台已有同一期 itemId {$dupId}，已勾選允許重複）" : '';
 
-  $label =($jname !== '' ? "《{$jname}》" : '') . "journalId {$jid}・" . ($v('卷') !== '' ? '卷' . $v('卷') . ' ' : '') . '期' . $v('期') . '・' . $v('年') . '年' . $v('月') . '月';
+  $label =($jname !== '' ? "《{$jname}》" : '') . "journalId {$jid}・" . ($v('卷') !== '' ? '卷' . $v('卷') . ' ' : '') . '期' . $v('期') . '・' . $v('年') . '年' . $v('月') . (preg_match('/^[\d-]+$/', $v('月')) ? '月' : '');
   if ($dry) {
     $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => true, 'message' => '試送通過（未儲存）：將新增到 ' . $label . '，附件 ' . $name . $dupNote . $matchNote];
   } else {

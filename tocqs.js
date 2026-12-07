@@ -12,13 +12,22 @@ function cnToNum(s) {
   if (m) return (m[1] ? CN_DIGIT[m[1]] : 1) * 10 + (m[2] ? CN_DIGIT[m[2]] : 0);
   return /^[〇零一二兩三四五六七八九]+$/.test(s) ? Number([...s].map(c => CN_DIGIT[c]).join('')) : NaN;
 }
+// 季節：春夏秋冬（可合寫「秋冬」）或 Spring／Summer／Autumn／Fall／Winter（可合寫「Spring/Summer」）。認不出回空字串
+// raw 保留空白（英文要靠它分字）；中文要「接在年後面、整串就是季節、或後面是季／卷／號」才算，避免把「春節」當季節
+function tqSeason(raw) {
+  const en = raw.match(/(?<![a-z])(spring|summer|autumn|fall|winter)(?:\s*[\/&–—-]\s*(spring|summer|autumn|fall|winter))?(?![a-z])/i);
+  if (en) return [en[1], en[2]].filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1).toLowerCase()).join('/');
+  const s = raw.replace(/\s+/g, ''), two = '([春夏秋冬](?:[\\/、-]?[春夏秋冬])?)';
+  const cn = s.match(new RegExp('(?:^|(?:19|20)\\d\\d年?[·・.]?)' + two + '(?=季|之?卷|號|号|刊|合刊|$)')) || s.match(new RegExp(two + '(?=季|之卷|號|号|合刊)'));
+  return cn ? cn[1].replace(/[\/、-]/g, '') : '';
+}
 function tqNum(txt) {
   const m = txt.match(/\d+/);
   if (m) return Number(m[0]);
   const c = txt.match(CN_RE);
   return c ? cnToNum(c[0]) : NaN;
 }
-// OCR 文字 → 欄位值：ISSN 取 1234-567X；卷／期／號取數字（支援「第三期」）；年取西元四位（民國年換算）；月取 1～12（或「4-6」）
+// OCR 文字 → 欄位值：ISSN 取 1234-567X；卷／期／號取數字（支援「第三期」）；年取西元四位（民國年換算）；月取 1～12（或「4-6」），沒有數字月份時取季節
 function tqClean(key, raw) {
   let s = toHalfWidth(String(raw || '')).trim();
   // 英文刊名要保留單字之間的空白（壓成一個空白）；中文刊名和其他欄位照舊去掉所有空白
@@ -39,6 +48,8 @@ function tqClean(key, raw) {
     const rg = s.match(/(\d{1,2})[-–—－~～至](\d{1,2})/);
     if (rg && +rg[1] >= 1 && +rg[2] <= 12) return rg[1] + '-' + rg[2];
     const um = s.match(new RegExp('(\\d{1,2}|' + CN_RE.source + ')月'));
+    const season = um ? '' : tqSeason(toHalfWidth(String(raw)).trim());
+    if (season) return season;
     const n = um ? tqNum(um[1]) : tqNum(s);
     return n >= 1 && n <= 12 ? String(n) : '';
   }
