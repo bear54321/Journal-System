@@ -945,6 +945,14 @@ function setMode(m) {
   if (m === 'info') infoRender(); else if (m === 'toc') tocRender(); else if (m === 'fulltext') ftRender(); else if (m === 'dalib') dlRender(); else if (m === 'catalog') renderAll(); else { renderIssueSelect(); pvRender(); pvFit(); }
 }
 document.querySelectorAll('#modeSeg button').forEach(b => { b.onclick = () => setMode(b.dataset.m); });
+// 只開放期刊目次時，其他功能仍列在選單上（index.php 加了 sb-dev），點了只跳「開發中」：
+// 在捕獲階段先攔下，按鈕原本的 onclick（切換畫面、開對話框）就不會執行
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('.sb-dev');
+  if (!b) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  toast('「' + b.textContent.trim() + '」開發中');
+}, true);
 document.addEventListener('keydown', e => {
   if (!$('app').classList.contains('mode-pages') || document.querySelector('dialog[open]')) return;
   if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;

@@ -2,9 +2,10 @@
 require_once __DIR__ . '/lib.php';
 
 // 資料清單：依影像資料夾的階層（如「公報/河北省政府公報」）與已有編目資料的資料夾合併，自然排序
-// 只開放期刊目次時（config.php 的 APP_MODULES）：不讀影像資料夾，選單只留期刊目次
+// 只開放期刊目次時（config.php 的 APP_MODULES）：不讀影像資料夾；其他功能仍列在選單上，點了跳「開發中」
 $full = app_full();
 $books = $full ? list_books() : [];
+$dev = $full ? '' : ' sb-dev'; // 只開放期刊目次時，其他功能仍顯示在選單上，點了跳「開發中」（pages.js）
 ?><!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -12,7 +13,7 @@ $books = $full ? list_books() : [];
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>郭廷以圖書館數位化資料編目工作臺</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="ui.css?v=65">
+<link rel="stylesheet" href="ui.css?v=66">
 <link rel="stylesheet" href="theme.css?v=16">
 <link rel="stylesheet" href="fulltext.css?v=4">
 <link rel="stylesheet" href="dalib.css?v=2">
@@ -27,23 +28,19 @@ $books = $full ? list_books() : [];
       <div><div class="sb-title">郭廷以圖書館</div><div class="sb-sub">數位化資料編目工作臺</div></div>
     </div>
     <nav class="sb-nav" id="modeSeg" role="group" aria-label="工作模式">
-<?php if (!$full): ?>
-      <button class="sb-item" type="button" data-m="toc" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg><span>期刊目次</span></button>
-<?php else: ?>
       <div class="sb-group" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>期刊數位化</span></div>
-      <button class="sb-item sb-sub" type="button" data-m="info" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg><span>期刊資訊</span></button>
-      <button class="sb-item sb-sub" type="button" data-m="pages" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6.5l1.5 1.5 2.5-3M3.5 12.5L5 14l2.5-3M3.5 18.5L5 20l2.5-3"/></svg><span>逐頁核對</span></button>
-      <button class="sb-item sb-sub" type="button" data-m="catalog" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6v4H4zM14 11h6v4h-6zM14 17h6v4h-6z"/><path d="M7 9v10h7M7 13h7"/></svg><span>篇目目錄</span></button>
-      <button class="sb-item" type="button" data-m="toc" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg><span>期刊目次</span></button>
-      <button class="sb-item" type="button" data-m="fulltext" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 8h10M7 12h6M7 16h8"/></svg><span>全文分析</span></button>
-      <button class="sb-item" type="button" data-m="dalib" aria-pressed="false" title="把 excel 資料夾的編目 Excel 上傳到數位典藏整合平台後台"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg><span>數位典藏上傳</span></button>
-<?php endif; ?>
+      <button class="sb-item sb-sub<?= $dev ?>" type="button" data-m="info" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg><span>期刊資訊</span></button>
+      <button class="sb-item sb-sub<?= $dev ?>" type="button" data-m="pages" aria-pressed="<?= $full ? 'true' : 'false' ?>"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6.5l1.5 1.5 2.5-3M3.5 12.5L5 14l2.5-3M3.5 18.5L5 20l2.5-3"/></svg><span>逐頁核對</span></button>
+      <button class="sb-item sb-sub<?= $dev ?>" type="button" data-m="catalog" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6v4H4zM14 11h6v4h-6zM14 17h6v4h-6z"/><path d="M7 9v10h7M7 13h7"/></svg><span>篇目目錄</span></button>
+      <button class="sb-item" type="button" data-m="toc" aria-pressed="<?= $full ? 'false' : 'true' ?>"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg><span>期刊目次</span></button>
+      <button class="sb-item<?= $dev ?>" type="button" data-m="fulltext" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 8h10M7 12h6M7 16h8"/></svg><span>全文分析</span></button>
+      <button class="sb-item<?= $dev ?>" type="button" data-m="dalib" aria-pressed="false" title="把 excel 資料夾的編目 Excel 上傳到數位典藏整合平台後台"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg><span>數位典藏上傳</span></button>
     </nav>
     <div class="sb-label">工具</div>
     <nav class="sb-nav" aria-label="工具">
-      <button class="sb-item sb-full" id="openMeta" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>載體編目</span></button>
-      <button class="sb-item sb-full" id="openPages" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg><span>編輯頁碼</span></button>
-      <button class="sb-item sb-full" id="openExport" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>匯出與還原</span></button>
+      <button class="sb-item<?= $dev ?>" id="openMeta" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>載體編目</span></button>
+      <button class="sb-item<?= $dev ?>" id="openPages" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg><span>編輯頁碼</span></button>
+      <button class="sb-item<?= $dev ?>" id="openExport" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>匯出與還原</span></button>
       <button class="sb-item" id="openAi" type="button" title="輸入您自己的 Gemini API 金鑰"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg><span>AI 設定</span></button>
     </nav>
     <div class="sb-spacer"></div>
@@ -395,7 +392,7 @@ $books = $full ? list_books() : [];
 <div class="notice-pop" id="noticePop" role="alert" hidden><button class="notice-x" type="button" aria-label="關閉提示" title="關閉">×</button><div class="notice-body"></div></div>
 <script>window.BOOKS = <?= json_encode(array_values($books), JSON_UNESCAPED_UNICODE) ?>; window.SERVER_KEY = <?= GEMINI_API_KEY !== '' ? 'true' : 'false' ?>; window.SECTION_BOOKS = <?= json_encode(SECTION_TITLE_BOOKS, JSON_UNESCAPED_UNICODE) ?>; window.SECTION_SUBNUM = <?= json_encode(SECTION_SUBNUM_BOOKS, JSON_UNESCAPED_UNICODE) ?>; window.APP_TOC_ONLY = <?= $full ? 'false' : 'true' ?>;</script>
 <script src="app.js?v=33"></script>
-<script src="pages.js?v=66"></script>
+<script src="pages.js?v=67"></script>
 <script src="tocqs.js?v=8"></script>
 <script src="toc.js?v=38"></script>
 <script src="fulltext.js?v=4"></script>

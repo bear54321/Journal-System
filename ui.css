@@ -425,7 +425,9 @@ body { overflow: hidden; background: var(--bg); }
 .sb-imgdir { display: flex; } /* 影像資料來源資料夾：期刊目次頁籤用自己的 sb-tocdir，這個藏起來 */
 .app.mode-toc .sb-imgdir { display: none; }
 .app.mode-toc .sb-note-default { display: none; }
-.app.toc-only .sb-full { display: none !important; } /* 只開放期刊目次（config.php 的 APP_MODULES）：藏起數位化用的工具與「資料」選單 */
+.app.toc-only .sb-full { display: none !important; } /* 只開放期刊目次（config.php 的 APP_MODULES）：藏起「資料」「資料類型」選單 */
+.sb-item.sb-dev { opacity: .55; } /* 只開放期刊目次時的其他功能：仍列在選單上，點了跳「開發中」（pages.js） */
+.sb-item.sb-dev:hover { opacity: .8; }
 .sb-card .sb-tocdir input[type="text"] { width: 100%; min-height: 40px; font-weight: 400; font-size: 13px; box-sizing: border-box; }
 .sb-tocdir-btns { display: flex; gap: 8px; }
 .sb-tocdir-btns .btn { flex: 1 1 0; }
