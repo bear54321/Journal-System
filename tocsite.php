@@ -25,6 +25,19 @@ function site_call($url, $post = null, $ajax = false) {
   if ($body === false) throw new RuntimeException('連線失敗：' . $err);
   return [$body, $http, $eff];
 }
+// 新到狀態交接用：後台目次 $x 是否比 $mine 舊（兩者都是 ['year','month','volume','period']，後台列表欄位名）。
+// 依序比 年 → 月 → 卷 → 期：期數每卷重新從 1 起算，不能排在月、卷之前（2026年12月第1期 比 卷43 2026年6月第4期 新）。
+// 月、卷有一邊讀不出數字（「春」、沒填卷）就略過那一項；完全相同不算舊。案例在 eval/sample/toc_order_cases.json。
+function toc_issue_older(array $x, array $mine) {
+  $num = function ($s) { return (int)preg_replace('/\D.*$/', '', to_halfwidth_digits(trim((string)$s))); }; // 「4-6」取 4
+  foreach (['year', 'month', 'volume', 'period'] as $k) {
+    $a = $num($x[$k] ?? ''); $b = $num($mine[$k] ?? '');
+    if (($k === 'month' || $k === 'volume') && ($a === 0 || $b === 0)) continue;
+    if ($a !== $b) return $a < $b;
+  }
+  return false;
+}
+
 // 登入失敗後 30 分鐘內不再自動登入（批次辨識一次幾十筆，帳密有問題時會很快把帳號鎖住）。
 // 記在 data/site_login_fail.json；config.local.php 的帳密一改就立即解除，也可以直接刪掉這個檔案。
 const SITE_LOGIN_PAUSE = 1800;

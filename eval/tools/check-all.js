@@ -54,6 +54,13 @@ step('中文數字轉換各份實作的結果是否一致（eval/tools/check-num
   return r.status !== 0;
 });
 
+step('期刊目次新到狀態交接的新舊判斷（eval/tools/check_toc_order.php）', () => {
+  const r = spawnSync(PHP, [path.join(ROOT, 'eval', 'tools', 'check_toc_order.php')], { encoding: 'utf8' });
+  if (r.error) { console.log(`   執行不了 PHP（${PHP}）`); return true; }
+  console.log((r.stdout + r.stderr).replace(/^/gm, '   ').trimEnd());
+  return r.status !== 0;
+});
+
 step('前端 api() 行為（eval/tools/check-frontend.js）', () => {
   const r = spawnSync(process.execPath, [path.join(ROOT, 'eval', 'tools', 'check-frontend.js')], { encoding: 'utf8' });
   console.log((r.stdout + r.stderr).replace(/^/gm, '   ').trimEnd());

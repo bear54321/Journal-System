@@ -337,14 +337,13 @@ try {
   $dupNote = $dupId ? "（注意：後台已有同一期 itemId {$dupId}，已勾選允許重複）" : '';
 
   // 新到狀態交接：這一筆是 yes 時，同刊「比這一期舊」、還標 yes 的目次改成 no（後台列表一刊只留最新一期是「新」）。
-  // 比這一期新的不動（補登舊期時不會把真正最新的那期改掉）。
+  // 比這一期新的不動（補登舊期時不會把真正最新的那期改掉）。新舊怎麼比見 tocsite.php 的 toc_issue_older()。
   $newYes = $v('新到狀態') !== 'no';
   $olderYes = [];
   if ($newYes) {
-    $key = function ($y, $p, $mo) { return [(int)$y, (int)preg_replace('/\D.*$/', '', to_halfwidth_digits((string)$p)), (int)$mo]; };
-    $mine = $key($v('年'), $v('期'), $v('月'));
+    $mine = ['year' => $v('年'), 'month' => $v('月'), 'volume' => $v('卷'), 'period' => $v('期')];
     foreach (site_rows('JournalItem_data.action', 'itemId', ['rqDTO.status' => '', 'rqDTO.volume' => '', 'rqDTO.period' => '', 'rqDTO.year' => '', 'rqDTO.journalId' => $jid]) as $x)
-      if (($x['newStatus'] ?? '') === 'yes' && $key($x['year'] ?? '', $x['period'] ?? '', $x['month'] ?? '') < $mine) $olderYes[] = $x;
+      if (($x['newStatus'] ?? '') === 'yes' && toc_issue_older($x, $mine)) $olderYes[] = $x;
   }
   $olderLabel = implode('、', array_map(function ($x) { return trim((string)$x['year']) . '年第' . trim((string)$x['period']) . '期'; }, $olderYes));
 
