@@ -1,6 +1,7 @@
 <?php
 // 儲存某期的「目錄對照」：saveTocMap.php  book=<期刊>  data=<JSON 陣列：[{tocPage, section, title}]>
 require_once __DIR__ . '/lib.php';
+require_full_app(); // 只開放期刊目次時不能用（config.php 的 APP_MODULES）
 
 require_post();
 $book = get_book();

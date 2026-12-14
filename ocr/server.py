@@ -1,8 +1,8 @@
-# 本機 OCR 服務（RapidOCR + PP-OCR 模型，全部在本機執行，不連網、不耗 API 額度）
+# 本機 OCR 服務（Tesseract 5，全部在本機執行，不連網、不耗 API 額度）
 #   POST /ocr   body = 圖片位元組（JPEG/PNG）  → {"text": "...", "items": [{"text":..., "score":..., "box":[x,y,w,h]}]}
 #   POST /chars[?thread=1] body = 圖片位元組   → {"lines": [{"text","x","y","w","h","chars":[{"c","x","y","w","h","conf"}]}]}（逐字座標，原圖像素）
 #   GET  /ping                                 → ok
-# 只監聽 127.0.0.1。由 start.bat 啟動，也可雙擊 ocr\啟動OCR.bat。
+# 只監聽 127.0.0.1。由 start.bat 啟動，也可雙擊 ocr\start-ocr.bat。
 import json
 import re
 import os

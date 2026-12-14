@@ -4,11 +4,13 @@
 //   action=get   book, page, force=0|1, tiles=1|2 → {"width","height","blocks":[{"order","label","text","bbox":[x0,y0,x1,y1]}],"model","seconds","tiles","cached","saved_at"}
 //   action=list  book                              → {"pages":{"<影像編號>":{"blocks":N,"model":"…","tiles":1|2,"saved_at":"…"}}}
 //   action=cached book, pages=<JSON 影像編號陣列>   → {"pages":{"<影像編號>":{"blocks":[…]}}}（匯出整期全文用）
+//   action=delete book, page, order=N              → 從快取刪掉編號 N 的區塊（逐頁核對的「刪除區塊」），回傳 {"blocks":剩下的數量}；其他區塊編號不變
 // tiles=2（分段辨識）：把影像在中間偏空白的位置切成上、下兩段（切縫兩側各多留一點重疊），各自辨識，再把座標換回整頁並合併。
 //   用在上下兩層排版、整頁辨識時座標會跑掉的頁面；重疊區重複的區塊只留一個。
 // OCR 服務是 OCR_LOCAL_URL：優先用 /blocks（ocr/chandra_server.py，Chandra 的區塊與座標）；
 // 服務沒有 /blocks（例如 Tesseract 的 ocr/server.py）時退回 /ocr 的文字框，每個文字框當一個區塊（標籤一律是 Text）。
 require_once __DIR__ . '/lib.php';
+require_full_app(); // 只開放期刊目次時不能用（config.php 的 APP_MODULES）
 require_once __DIR__ . '/ocrCut.php';
 require_once __DIR__ . '/ocrRefine.php';
 
@@ -16,7 +18,7 @@ require_once __DIR__ . '/ocrRefine.php';
 require_post();
 set_time_limit(600);
 $book = get_book();
-$dir = book_dir(DATA_DIR, $book) . DIRECTORY_SEPARATOR . 'fulltext';
+$dir = fulltext_dir($book);
 $action = (string)($_POST['action'] ?? 'get');
 
 function ft_cache_path($dir, $label) { return $dir . DIRECTORY_SEPARATOR . rawurlencode($label) . '.json'; }
@@ -43,6 +45,24 @@ if ($action === 'cached') {
     if (is_array($j)) $res[$l] = ['blocks' => $j['blocks'] ?? []];
   }
   out_json(['pages' => (object)$res]);
+}
+if ($action === 'delete') {
+  $label = (string)($_POST['page'] ?? '');
+  $order = (int)($_POST['order'] ?? 0);
+  $cache = ft_cache_path($dir, $label);
+  if ($label === '' || $order <= 0) out('要刪除哪一個區塊沒有說清楚（缺少影像編號或區塊編號）', 400);
+  if (!is_file($cache)) out('這一頁還沒有區塊分割的結果，無法刪除區塊', 404);
+  $left = with_lock($dir, function () use ($cache, $order) {
+    $j = read_json_file($cache, null);
+    if (!is_array($j) || !isset($j['blocks'])) out('這一頁的區塊資料讀不到，請重新分析這一頁', 500);
+    $n = count($j['blocks']);
+    $j['blocks'] = array_values(array_filter($j['blocks'], function ($b) use ($order) { return (int)($b['order'] ?? 0) !== $order; }));
+    if (count($j['blocks']) === $n) out('找不到這個區塊（可能已經刪除了），請重新整理畫面', 404);
+    $j['deleted'] = (int)($j['deleted'] ?? 0) + 1;
+    write_json_file($cache, $j);
+    return count($j['blocks']);
+  });
+  out_json(['blocks' => $left]);
 }
 if ($action !== 'get') out('不支援的操作', 400);
 require_curl();

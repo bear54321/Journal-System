@@ -159,11 +159,11 @@ try {
   });
   ts('整頁分析（analyze.php，本機 OCR）：單頁、多頁、框選；找不到影像、張數太多', NEED, WHY, () => {
     const one = json(call('analyze.php', { book: BOOK, engine: 'local', mode: 'page', page: '001' }));
-    assert.strictEqual(one.articles[0].title, '假題名'); assert.strictEqual(one.printed_page, '5'); assert.strictEqual(one.model, '本機 OCR');
+    assert.strictEqual(one.articles[0].title, '假題名'); assert.strictEqual(one.printed_page, '5'); assert.strictEqual(one.model, 'Chandra OCR（地端 GPU）');
     const many = json(call('analyze.php', { book: BOOK, engine: 'local', mode: 'batch', pages: JSON.stringify(['001', '002']) }));
     assert.deepStrictEqual(Object.keys(many.pages), ['001', '002']); assert.strictEqual(many.pages['002'].articles[0].title, '假題名');
     const crop = json(call('analyze.php', { book: BOOK, engine: 'local', mode: 'ocr', image: JPG.toString('base64') }));
-    assert.deepStrictEqual([crop.text, crop.model], ['框選文字', '本機 OCR']);
+    assert.deepStrictEqual([crop.text, crop.model], ['框選文字', 'Chandra OCR（地端 GPU）']);
     const nf = call('analyze.php', { book: BOOK, engine: 'local', mode: 'page', page: '999' });
     assert.ok(nf.status === 400 && nf.body === '找不到影像：999', nf.status + ' ' + nf.body.slice(0, 60));
     assert.strictEqual(call('analyze.php', { book: BOOK, engine: 'local', mode: 'batch', pages: JSON.stringify(['1','2','3','4','5','6','7','8','9']) }).status, 400);

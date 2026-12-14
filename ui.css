@@ -300,6 +300,12 @@ legend { font-size: var(--t-caption); font-weight: 600; padding: 0; margin-botto
 .pv-tag { position: absolute; left: 12px; top: 12px; background: rgba(0, 0, 0, .5); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); color: #fff; border-radius: 8px; padding: 3px 10px; font-size: var(--t-caption); font-family: var(--mono); z-index: 3; }
 .pv-zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; z-index: 3; }
 .pv-zoom button { border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 13px; }
+.pv-zoom button.on { background: var(--accent); color: #fff; }
+.pv-zoom button:disabled { opacity: .6; cursor: progress; }
+/* 逐頁核對的區塊分割：跟著影像縮放、移動；框的顏色沿用全文分析（fulltext.css 的 .ft-box） */
+.pv-blocks { position: absolute; pointer-events: none; z-index: 1; }
+.pv-blocks[hidden] { display: none; }
+.pv-blocks .ft-box { cursor: pointer; }
 /* 框選辨識：AI 按鈕（平時與介面同色，辨識中才出現彩色光效） */
 @property --ai-ang { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
 .fi-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -416,12 +422,15 @@ body { overflow: hidden; background: var(--bg); }
 /* 期刊目次：資料來源資料夾（使用者自選路徑，toc.js） */
 .sb-tocdir { display: none; flex-direction: column; gap: 8px; }
 .app.mode-toc .sb-tocdir { display: flex; }
+.sb-imgdir { display: flex; } /* 影像資料來源資料夾：期刊目次頁籤用自己的 sb-tocdir，這個藏起來 */
+.app.mode-toc .sb-imgdir { display: none; }
 .app.mode-toc .sb-note-default { display: none; }
+.app.toc-only .sb-full { display: none !important; } /* 只開放期刊目次（config.php 的 APP_MODULES）：藏起數位化用的工具與「資料」選單 */
 .sb-card .sb-tocdir input[type="text"] { width: 100%; min-height: 40px; font-weight: 400; font-size: 13px; box-sizing: border-box; }
 .sb-tocdir-btns { display: flex; gap: 8px; }
 .sb-tocdir-btns .btn { flex: 1 1 0; }
-#tocDirNote { overflow-wrap: anywhere; }
-#tocDirNote.warn { color: var(--danger); }
+#tocDirNote, #imgDirNote { overflow-wrap: anywhere; }
+#tocDirNote.warn, #imgDirNote.warn { color: var(--danger); }
 .sb-backdrop { display: none; }
 
 .content { min-width: 0; min-height: 0; height: 100vh; overflow: auto; display: flex; flex-direction: column; gap: 20px; padding: 28px var(--gutter) 32px; }
@@ -750,6 +759,12 @@ dialog.img-preview { width: min(1100px, calc(100vw - 24px)); height: min(92vh, 1
 @keyframes qs-item-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .qs-item:hover, .qs-item:focus-visible { background: rgba(255, 255, 255, .18); outline: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, .35), 0 0 16px rgba(130, 110, 255, .5); transform: translateX(2px); }
 .qs-item:active { transform: scale(.97); }
+/* 「刪除區塊」：和填欄位的項目隔開，紅色 */
+.qs-item.qs-del { margin-top: 6px; color: #ffb4b4; background: rgba(229, 72, 77, .16); }
+.qs-item.qs-del:hover, .qs-item.qs-del:focus-visible { background: rgba(229, 72, 77, .34); box-shadow: 0 0 0 1px rgba(255, 140, 140, .5); }
+.qs-del-ic { flex: none; width: 16px; height: 16px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6'/%3E%3C/svg%3E") center / contain no-repeat; }
 .qs-star { flex: none; width: 16px; height: 16px; -webkit-mask: var(--qs-sparkle) center / contain no-repeat; mask: var(--qs-sparkle) center / contain no-repeat;
   --qs-sparkle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10.5 2c.6 5 2.6 7.6 7.8 8.3-5.2.7-7.2 3.3-7.8 8.3-.6-5-2.6-7.6-7.8-8.3C7.9 9.6 9.9 7 10.5 2z'/%3E%3Cpath d='M19 14c.35 2.4 1.2 3.2 3.4 3.5-2.2.3-3.05 1.1-3.4 3.5-.35-2.4-1.2-3.2-3.4-3.5 2.2-.3 3.05-1.1 3.4-3.5z'/%3E%3C/svg%3E");
   background: conic-gradient(from var(--ai-ang), #ff5f6d, #ffb347, #47d1a4, #4facfe, #a56cff, #ff5f6d); animation: ai-rot 2.4s linear infinite; }
@@ -851,3 +866,45 @@ dialog.img-preview { width: min(1100px, calc(100vw - 24px)); height: min(92vh, 1
 .cr-info { color: #fff; font-size: 12px; opacity: .85; font-family: var(--mono); }
 .toc-allowdup { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted, inherit); cursor: pointer; white-space: nowrap; }
 .toc-allowdup input { margin: 0; }
+
+/* ---------- 期刊數位化（選單群組）與「期刊資訊」頁（模式 mode-info） ---------- */
+.sb-group { display: flex; align-items: center; gap: 12px; min-height: 38px; padding: 0 12px; color: var(--fg); font-size: 15px; font-weight: 600; }
+.sb-group .icon { width: 20px; height: 20px; stroke-width: 1.6; fill: none; stroke: currentColor; }
+.sb-item.sb-sub { padding-left: 28px; min-height: 38px; font-size: 14px; }
+.sb-item.sb-sub .icon { width: 18px; height: 18px; }
+.info-view { display: none; flex-direction: column; min-height: 0; flex: 1 1 auto; overflow: auto; }
+.app.mode-info .info-view { display: flex; }
+.app.mode-info .pv, .app.mode-info .work, .app.mode-info .toolbar, .app.mode-info .head-actions,
+.app.mode-info .toc-view, .app.mode-info .ft-view, .app.mode-info .dl-view { display: none !important; }
+.t-info { display: none; }
+.app.mode-info .t-pages, .app.mode-info .t-catalog, .app.mode-info .t-toc, .app.mode-info .t-fulltext, .app.mode-info .t-dalib { display: none; }
+.app.mode-info .t-info { display: block; }
+.info-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(320px, 1fr); gap: 16px; }
+.info-card { min-width: 0; overflow: auto; max-height: calc(100vh - 140px); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s5, 20px) var(--s6, 24px); }
+.info-note { margin: 0 0 var(--s4, 16px); font-size: 13px; color: var(--fg-2); line-height: 1.7; }
+.info-acts { display: flex; justify-content: flex-end; gap: 10px; padding-top: var(--s3, 12px); border-top: 1px solid var(--line); }
+.info-empty { color: var(--fg-2); font-size: 14px; padding: 8px 0 16px; }
+.info-viewer { min-width: 0; display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 140px); min-height: 420px; }
+.info-vbar { display: flex; align-items: center; gap: 6px; }
+.info-vbar select { max-width: 260px; font: inherit; }
+.info-vbar .spacer { flex: 1 1 auto; }
+.info-vbar .btn { padding: 4px 10px; }
+.info-stage { flex: 1 1 auto; min-height: 0; overflow: auto; background: var(--stage); border-radius: var(--r-md); padding: 10px; }
+.info-stage img { display: block; margin: 0 auto; width: 100%; height: auto; box-shadow: 0 8px 32px rgba(0, 0, 0, .45); background: #fff; }
+.info-vnote { margin: 0; font-size: 12px; color: var(--fg-2); line-height: 1.6; }
+.info-card input.ai-filled { animation: ai-filled 1.5s ease-out; }
+@media (max-width: 1100px) { .info-main { display: block; flex: none; } .info-card { max-height: none; overflow: visible; } .info-viewer { height: 80vh; margin-top: 16px; } }
+.meta-grid input.bad { border-color: var(--danger, #d14343); box-shadow: 0 0 0 2px rgba(209, 67, 67, .18); }
+/* 同一張影像上的其他篇：↑↓ 調整順序 */
+.pv-row .sub-move::before { content: none; }
+.pv-row .sub-move { display: flex; gap: 4px; align-items: center; justify-content: center; }
+.pv-row .sub-mv { width: 24px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg-2); font-size: 13px; line-height: 1; cursor: pointer; }
+.pv-row .sub-mv:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.pv-row .sub-mv:disabled { opacity: .35; cursor: default; }
+/* 「新增為本頁另一篇」：和填欄位的項目隔開，綠色、＋ 圖示 */
+.qs-item.qs-add { margin-top: 6px; color: #b8f0d6; background: rgba(46, 180, 120, .18); }
+.qs-item.qs-add:hover, .qs-item.qs-add:focus-visible { background: rgba(46, 180, 120, .34); box-shadow: 0 0 0 1px rgba(140, 230, 190, .5); }
+.qs-item.qs-add + .qs-item.qs-del { margin-top: 4px; }
+.qs-add-ic { flex: none; width: 16px; height: 16px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E") center / contain no-repeat; }

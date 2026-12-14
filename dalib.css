@@ -1,0 +1,28 @@
+/* 數位典藏上傳（模式 mode-dalib）：excel/ 資料夾的編目 Excel → 數位典藏整合平台後台 */
+.dl-view { display: none; flex-direction: column; gap: 12px; min-height: 0; flex: 1 1 auto; }
+.app.mode-dalib .dl-view { display: flex; }
+.app.mode-dalib .pv, .app.mode-dalib .work, .app.mode-dalib .toolbar, .app.mode-dalib .head-actions,
+.app.mode-dalib .toc-view, .app.mode-dalib .ft-view, .app.mode-dalib .sb-card { display: none !important; }
+.t-dalib { display: none; }
+.app.mode-dalib .t-pages, .app.mode-dalib .t-catalog, .app.mode-dalib .t-toc, .app.mode-dalib .t-fulltext { display: none; }
+.app.mode-dalib .t-dalib { display: block; }
+
+.dl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.dl-bar .dl-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.dl-problem { color: #d93025; font-weight: 600; }
+.dl-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 20px; align-items: start; }
+.dl-table { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); overflow: auto; max-height: 72vh; }
+.dl-table table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.dl-table th { position: sticky; top: 0; background: var(--surface-2); text-align: left; font-size: 12px; color: var(--fg-2); padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.dl-table td { padding: 9px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
+.dl-table td.num { font-family: var(--mono); white-space: nowrap; }
+.dl-table tbody tr { cursor: pointer; }
+.dl-table tbody tr:hover { background: var(--surface-2); }
+.dl-table tbody tr.sel { background: var(--accent-soft, rgba(14, 140, 170, .14)); box-shadow: inset 3px 0 0 var(--accent, #0e8caa); }
+.dl-log h2 { margin-bottom: 10px; }
+.dl-log pre { margin: 0; max-height: 64vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12.5px; line-height: 1.55; color: var(--fg-2); }
+@media (max-width: 1100px) { .dl-main { grid-template-columns: 1fr; } }
+/* 匯出上傳用 Excel 對話框的分期表 */
+.xls-issues { max-height: 40vh; margin: 12px 0; }
+.xls-issues td input { width: 100%; min-width: 120px; }
+.xls-issues tbody tr { cursor: default; } .xls-issues tbody tr:hover { background: none; }

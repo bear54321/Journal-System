@@ -3,6 +3,7 @@
 //   info=1            → {"exists":bool,"created":"…","legacy":bool}
 //   POST（無 info）   → 還原：逐頁核對資料、篇目、頁碼回到最初狀態；還原前先把目前狀態備份到 data/<期>/before-restore/<時間>/
 require_once __DIR__ . '/lib.php';
+require_full_app(); // 只開放期刊目次時不能用（config.php 的 APP_MODULES）
 
 $book = get_book();
 $dir = book_dir(DATA_DIR, $book);

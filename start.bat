@@ -21,17 +21,12 @@ if not defined PHP (
   exit /b 1
 )
 
-rem Local OCR service (optional): used by the AI box-select button
-if exist "%~dp0ocr\python\python.exe" (
-  start "Local OCR" /min "%~dp0ocr\python\python.exe" "%~dp0ocr\server.py"
+rem OCR uses Chandra only (GPU host, reached through an SSH tunnel on port 8767). Tesseract (ocr\server.py) is no longer started.
+rem The tunnel starts only when the key file exists, so no password prompt pops up. See ocr\deploy\README.txt for the one-time setup.
+if exist "%USERPROFILE%\.ssh\id_ed25519_chandra_leo" (
+  if exist "%~dp0ocr\start-chandra-tunnel.bat" start "Chandra Tunnel" /min cmd /c "%~dp0ocr\start-chandra-tunnel.bat"
 ) else (
-  echo [Note] ocr\python not found - local OCR is off. Run ocr\install-ocr.bat to set it up.
-)
-
-rem Chandra OCR tunnel (optional): starts only when the key file exists, so no password prompt pops up.
-rem See ocr\deploy\README.txt for the one-time setup. Safe to ignore if you do not use the GPU host.
-if exist "%USERPROFILE%\.ssh\id_ed25519_chandra_leo" if exist "%~dp0ocr\start-chandra-tunnel.bat" (
-  start "Chandra Tunnel" /min cmd /c "%~dp0ocr\start-chandra-tunnel.bat"
+  echo [Note] Chandra key file not found - OCR is off. Run ocr\setup-chandra-auto.bat once, or start ocr\start-chandra-tunnel.bat by hand.
 )
 
 echo Journal system: http://localhost:8080/index.php

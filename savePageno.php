@@ -3,6 +3,7 @@
 //   book + page + pageno         → 改一張
 //   book + data（JSON：{"<影像編號>":"<印刷頁碼>"}） → 一次改多張
 require_once __DIR__ . '/lib.php';
+require_full_app(); // 只開放期刊目次時不能用（config.php 的 APP_MODULES）
 
 require_post();
 $book = get_book();

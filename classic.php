@@ -1,5 +1,7 @@
 <?php
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/lib.php';
+require_full_app(); // 只開放期刊目次時不能用（config.php 的 APP_MODULES）
 
 // 期刊清單：影像資料夾與已有篇目的資料夾，合併後自然排序
 $books = [];

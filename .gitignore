@@ -38,3 +38,9 @@ toc/*
 ocr/models/
 ocr/tesseract/
 ocr/*.log
+
+# 要上傳到數位典藏平台的編目 Excel 與上傳結果（機構資料）
+excel/
+
+# Python 快取
+__pycache__/

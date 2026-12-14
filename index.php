@@ -2,7 +2,9 @@
 require_once __DIR__ . '/lib.php';
 
 // 資料清單：依影像資料夾的階層（如「公報/河北省政府公報」）與已有編目資料的資料夾合併，自然排序
-$books = list_books();
+// 只開放期刊目次時（config.php 的 APP_MODULES）：不讀影像資料夾，選單只留期刊目次
+$full = app_full();
+$books = $full ? list_books() : [];
 ?><!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -10,37 +12,51 @@ $books = list_books();
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>郭廷以圖書館數位化資料編目工作臺</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="ui.css?v=54">
-<link rel="stylesheet" href="theme.css?v=15">
+<link rel="stylesheet" href="ui.css?v=65">
+<link rel="stylesheet" href="theme.css?v=16">
 <link rel="stylesheet" href="fulltext.css?v=4">
+<link rel="stylesheet" href="dalib.css?v=2">
 <script src="theme.js?v=1"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><linearGradient id="aiGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff5f6d"/><stop offset=".3" stop-color="#ffb347"/><stop offset=".55" stop-color="#47d1a4"/><stop offset=".78" stop-color="#4facfe"/><stop offset="1" stop-color="#a56cff"/></linearGradient></defs></svg>
-<div class="app mode-pages" id="app">
+<div class="app <?= $full ? 'mode-pages' : 'mode-toc toc-only' ?>" id="app">
   <aside class="sidebar" id="sidebar" aria-label="主選單">
     <div class="sb-brand">
       <span class="logo" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h7M9 11h5"/></svg></span>
       <div><div class="sb-title">郭廷以圖書館</div><div class="sb-sub">數位化資料編目工作臺</div></div>
     </div>
     <nav class="sb-nav" id="modeSeg" role="group" aria-label="工作模式">
-      <button class="sb-item" type="button" data-m="pages" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6.5l1.5 1.5 2.5-3M3.5 12.5L5 14l2.5-3M3.5 18.5L5 20l2.5-3"/></svg><span>逐頁核對</span></button>
-      <button class="sb-item" type="button" data-m="catalog" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6v4H4zM14 11h6v4h-6zM14 17h6v4h-6z"/><path d="M7 9v10h7M7 13h7"/></svg><span>篇目目錄</span></button>
+<?php if (!$full): ?>
+      <button class="sb-item" type="button" data-m="toc" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg><span>期刊目次</span></button>
+<?php else: ?>
+      <div class="sb-group" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>期刊數位化</span></div>
+      <button class="sb-item sb-sub" type="button" data-m="info" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg><span>期刊資訊</span></button>
+      <button class="sb-item sb-sub" type="button" data-m="pages" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6.5l1.5 1.5 2.5-3M3.5 12.5L5 14l2.5-3M3.5 18.5L5 20l2.5-3"/></svg><span>逐頁核對</span></button>
+      <button class="sb-item sb-sub" type="button" data-m="catalog" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6v4H4zM14 11h6v4h-6zM14 17h6v4h-6z"/><path d="M7 9v10h7M7 13h7"/></svg><span>篇目目錄</span></button>
       <button class="sb-item" type="button" data-m="toc" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg><span>期刊目次</span></button>
       <button class="sb-item" type="button" data-m="fulltext" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 8h10M7 12h6M7 16h8"/></svg><span>全文分析</span></button>
+      <button class="sb-item" type="button" data-m="dalib" aria-pressed="false" title="把 excel 資料夾的編目 Excel 上傳到數位典藏整合平台後台"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg><span>數位典藏上傳</span></button>
+<?php endif; ?>
     </nav>
     <div class="sb-label">工具</div>
     <nav class="sb-nav" aria-label="工具">
-      <button class="sb-item" id="openMeta" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>載體編目</span></button>
-      <button class="sb-item" id="openPages" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg><span>編輯頁碼</span></button>
-      <button class="sb-item" id="openExport" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>匯出與還原</span></button>
+      <button class="sb-item sb-full" id="openMeta" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>載體編目</span></button>
+      <button class="sb-item sb-full" id="openPages" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg><span>編輯頁碼</span></button>
+      <button class="sb-item sb-full" id="openExport" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>匯出與還原</span></button>
       <button class="sb-item" id="openAi" type="button" title="輸入您自己的 Gemini API 金鑰"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg><span>AI 設定</span></button>
     </nav>
     <div class="sb-spacer"></div>
     <div class="sb-card">
-      <label>資料 <select id="issueSelect"></select></label>
-      <label>資料類型 <select id="dataType" title="不同資料類型會套用不同的 AI 辨識規則"><option>一般類型</option><option>期刊</option><option>線裝書</option><option>公報</option><option>報紙</option></select></label>
-      <div class="sb-note sb-note-default">資料存放於伺服器（data/ 與 img/ 資料夾）</div>
+      <label class="sb-full">資料 <select id="issueSelect"></select></label>
+      <label class="sb-full">資料類型 <select id="dataType" title="不同資料類型會套用不同的 AI 辨識規則"><option>一般類型</option><option>期刊</option><option>線裝書</option><option>公報</option><option>報紙</option></select></label>
+      <div class="sb-tocdir sb-imgdir" id="imgDirBox"><!-- 逐頁核對、篇目目錄、全文分析：「資料」選單只列這個資料夾裡的期 -->
+        <label for="imgDirInput">資料來源資料夾</label>
+        <input type="text" id="imgDirInput" spellcheck="false" placeholder="預設：img 資料夾" title="放各期影像資料夾的上層資料夾，例如 D:\掃描\期刊；可從檔案總管的「複製為路徑」貼上">
+        <div class="sb-tocdir-btns"><button class="btn primary" type="button" id="imgDirBrowse" title="開啟「選擇資料夾」視窗">選擇資料夾…</button></div>
+        <div class="sb-tocdir-btns"><button class="btn" type="button" id="imgDirApply" title="套用上面輸入的路徑">套用路徑</button><button class="btn" type="button" id="imgDirReset" title="改回本系統的 img 資料夾">用預設</button></div>
+        <div class="sb-note" id="imgDirNote"></div>
+      </div>
       <div class="sb-tocdir" id="tocDirBox"><!-- 只在「期刊目次」頁籤顯示 -->
         <label for="tocDirInput">資料來源資料夾</label>
         <input type="text" id="tocDirInput" spellcheck="false" placeholder="預設：toc 資料夾" title="輸入電腦上資料夾的完整路徑，例如 D:\掃描\期刊目次；可從檔案總管的「複製為路徑」貼上">
@@ -56,7 +72,7 @@ $books = list_books();
     <header class="page-head">
       <button class="btn icon-only menu-toggle" id="menuToggle" type="button" aria-label="開啟選單" aria-controls="sidebar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
       <div class="ph-title">
-        <h1 class="t-pages">逐頁核對</h1><h1 class="t-catalog">篇目目錄</h1><h1 class="t-toc">期刊目次</h1><h1 class="t-fulltext">全文分析</h1>
+        <h1 class="t-info">期刊資訊</h1><h1 class="t-pages">逐頁核對</h1><h1 class="t-catalog">篇目目錄</h1><h1 class="t-toc">期刊目次</h1><h1 class="t-fulltext">全文分析</h1><h1 class="t-dalib">數位典藏上傳</h1>
       </div>
       <span class="spacer"></span>
       <div class="head-actions">
@@ -97,10 +113,30 @@ $books = list_books();
         <div class="pv-thead" aria-hidden="true"><span>影像</span><span>頁碼</span><span>題名・作者・專欄</span><span>狀態</span></div>
         <div class="pv-rows" id="pvRows"></div>
       </div>
-      <div class="pv-viewer" id="pvViewer"><img id="pvImg" alt="" draggable="false"><span class="pv-tag" id="pvTag"></span>
-        <div class="pv-zoom"><button type="button" id="pvOut" aria-label="縮小">−</button><button type="button" id="pvFit">符合視窗</button><button type="button" id="pvIn" aria-label="放大">＋</button></div>
+      <div class="pv-viewer" id="pvViewer"><img id="pvImg" alt="" draggable="false"><div class="pv-blocks" id="pvBlocks" hidden></div><span class="pv-tag" id="pvTag"></span>
+        <div class="pv-zoom"><button type="button" id="pvBlk" title="用 OCR（Chandra）把這一頁切成區塊；點區塊可把文字填入左側欄位。再按一次隱藏。">區塊分割</button><button type="button" id="pvOut" aria-label="縮小">−</button><button type="button" id="pvFit">符合視窗</button><button type="button" id="pvIn" aria-label="放大">＋</button></div>
       </div>
     </div>
+  </section>
+  <section class="info-view" id="viewInfo" aria-label="期刊資訊">
+   <div class="info-main">
+    <div class="info-card">
+      <p class="info-note" id="infoNote">這一期的書目與開放設定（存在 meta.json，匯出上傳用 Excel 時使用；與「工具 › 載體編目」是同一份資料）。「館藏與開放」已預先填入預設值，可直接修改。</p>
+      <div id="infoBody"></div>
+      <div class="info-acts"><button class="btn" type="button" id="infoReset" title="把「館藏與開放」各欄改回預設值（還沒存檔）">館藏與開放改回預設</button><button class="btn primary" type="button" id="infoSave">儲存期刊資訊</button></div>
+    </div>
+    <div class="info-viewer" aria-label="影像">
+      <div class="info-vbar">
+        <button class="btn" type="button" id="infoPrev" aria-label="上一頁">‹</button>
+        <select id="infoPage" aria-label="選擇影像"></select>
+        <button class="btn" type="button" id="infoNext" aria-label="下一頁">›</button>
+        <span class="spacer"></span>
+        <button class="btn" type="button" id="infoOut" aria-label="縮小">−</button><button class="btn" type="button" id="infoFit">符合寬度</button><button class="btn" type="button" id="infoIn" aria-label="放大">＋</button>
+      </div>
+      <div class="info-stage" id="infoStage"><img id="infoImg" alt="" draggable="false"></div>
+      <p class="info-vnote">按「刊名」旁的 AI 按鈕：辨識<b>這裡顯示的影像</b>，自動填入刊名、刊期、出版者、出版地、卷號、出版日期（填入後仍要按「儲存期刊資訊」才會存檔）。</p>
+    </div>
+   </div>
   </section>
   <section class="toc-view" id="viewToc" aria-label="期刊目次">
     <div class="toc-bar">
@@ -171,6 +207,26 @@ $books = list_books();
         </div>
         <div class="ft-blocks" id="ftBlocks"></div>
         <textarea class="ft-text" id="ftText" readonly hidden aria-label="這一頁的全文"></textarea>
+      </div>
+    </div>
+  </section>
+  <section class="dl-view" id="viewDalib" aria-label="數位典藏上傳">
+    <div class="dl-bar">
+      <span class="toc-info" id="dlInfo" aria-live="polite"></span>
+      <span class="spacer"></span>
+      <label class="dl-opt">資料類型 <select id="dlType"><option value="journal">期刊</option><option value="paper">報紙</option><option value="gazztte">公報</option><option value="clip">剪報</option><option value="book">圖書</option><option value="archives">檔案</option></select></label>
+      <button class="btn" type="button" id="dlRefresh">重新整理</button>
+      <button class="btn" type="button" id="dlCheck" title="後台的「僅檢查」：檢查 Excel 內容，不寫入資料">檢查（不寫入）</button>
+      <label class="dl-opt" title="預設是「僅新增資源，不覆蓋已存在資源」。勾選後改成「上傳並覆蓋已存在資源」：系統編號已存在的資料會被這份 Excel 的內容覆蓋"><input type="checkbox" id="dlOverwrite"> 覆蓋已存在資源</label>
+      <label class="dl-opt" title="預設關閉：同一個檔名在後台「上傳歷史紀錄」裡已上傳成功過時不會再送。勾選後略過這項檢查"><input type="checkbox" id="dlForce"> 允許重複上傳</label>
+      <button class="btn primary" type="button" id="dlUpload">上傳</button>
+    </div>
+    <p class="notice" id="dlStatus" aria-live="polite"></p>
+    <div class="dl-main">
+      <div class="dl-table" id="dlTable"></div>
+      <div class="card dl-log">
+        <div class="card-head"><h2>執行紀錄</h2><a class="link-btn" id="dlHistory" target="_blank" rel="noopener" hidden>開啟後台結果頁</a></div>
+        <pre id="dlLog">選擇清單裡的 Excel，先按「檢查（不寫入）」，沒問題再按「上傳」。</pre>
       </div>
     </div>
   </section>
@@ -259,6 +315,22 @@ $books = list_books();
   <div class="dlg-foot"><button class="btn primary" type="button" id="pagesSave">存檔</button></div>
 </dialog>
 
+<dialog id="xlsDlg" aria-labelledby="xlsTitle" style="width:min(760px, calc(100vw - 32px))">
+  <div class="dlg-head"><h2 id="xlsTitle">匯出上傳用 Excel</h2><button class="btn ghost" type="button" data-close>關閉</button></div>
+  <div class="dlg-body">
+    <p class="notice">依篇目目錄每一筆產生一列，題名、作者、專欄、頁數（印刷頁碼）、影像檔名來自篇目；刊名、出版者、開放權限等來自「載體編目」。系統編號留空，由後台自動編號。</p>
+    <p class="notice">每一期的卷號、出版日期請在下表確認（出版日期寫成 1960-02-29；只知道年月可寫 1960-02）。下次匯出會記得。</p>
+    <div class="dl-table xls-issues" id="xlsIssues"></div>
+    <p class="notice" id="xlsFile"></p>
+    <div class="error" id="xlsMsg" role="alert" hidden></div>
+  </div>
+  <div class="dlg-foot">
+    <button class="btn primary" type="button" id="xlsMake">匯出到 excel 資料夾</button>
+    <button class="btn" type="button" id="xlsGo" hidden>前往「數位典藏上傳」</button>
+    <span class="spacer"></span>
+  </div>
+</dialog>
+
 <dialog id="exportDlg" aria-labelledby="exportTitle">
   <div class="dlg-head"><h2 id="exportTitle">匯出與還原</h2><button class="btn ghost" type="button" data-close>關閉</button></div>
   <div class="dlg-body">
@@ -272,6 +344,7 @@ $books = list_books();
   </div>
   <div class="dlg-foot">
     <button class="btn primary" type="button" id="copyJson">複製 JSON</button>
+    <button class="btn" type="button" id="openXls" title="把這一期的篇目目錄與載體編目，匯出成數位典藏整合平台後台「上傳」用的 Excel（存進 excel 資料夾）">匯出上傳用 Excel</button>
     <span class="spacer"></span>
   </div>
 </dialog>
@@ -307,8 +380,8 @@ $books = list_books();
 <dialog id="engineDlg" aria-labelledby="engTitle" style="width:min(520px, calc(100vw - 32px))">
   <div class="dlg-head"><h2 id="engTitle">選擇分析方式</h2></div>
   <div class="dlg-body choices">
-    <button class="choice" type="button" id="engApi"><strong>API 分析（Gemini）</strong><span>較準確，能判斷題名、作者、專欄；會耗用 API 額度，需要金鑰。</span></button>
-    <button class="choice primary" type="button" id="engLocal"><strong>本機 OCR 分析（free）</strong><span>免費、不連網、不耗額度。以文字位置與「第○節」「目錄」等規則推測篇目與頁碼，較粗略；結果都會標為「待檢查」，請逐頁核對。</span></button>
+    <button class="choice" type="button" id="engApi"><strong>API 分析（Gemini）</strong><span>較準確，能判斷題名、作者、專欄；會耗用 API 額度，需要金鑰。逐頁核對：先做區塊分割（Chandra），Gemini 只負責判斷哪個區塊是題名、作者、專欄、頁碼。</span></button>
+    <button class="choice primary" type="button" id="engLocal"><strong>本機 OCR 分析（free）</strong><span>不耗 API 額度。逐頁核對：先做區塊分割（Chandra），標為「標題」的區塊當題名、頁眉頁腳裡的數字當頁碼，較粗略；結果都會標為「待檢查」，請逐頁核對。</span></button>
     <button class="choice" type="button" id="engLocalCrop" hidden><strong>本機 OCR 分析+裁切（free）</strong><span>免費、不連網。辨識時另外裁掉左右邊緣被裝訂黑影隔開的鄰頁殘影，裁掉的部分不拿來分析；預覽會用半透明標出裁掉的範圍，可用「✂ 裁切」調整。</span></button>
   </div>
   <div class="dlg-foot"><span class="spacer"></span><button class="btn" type="button" id="engCancel">取消</button></div>
@@ -319,10 +392,13 @@ $books = list_books();
 </dialog>
 <div class="toast" id="toast" role="status" hidden></div>
 <div class="notice-pop" id="noticePop" role="alert" hidden><button class="notice-x" type="button" aria-label="關閉提示" title="關閉">×</button><div class="notice-body"></div></div>
-<script>window.BOOKS = <?= json_encode(array_values($books), JSON_UNESCAPED_UNICODE) ?>; window.SERVER_KEY = <?= GEMINI_API_KEY !== '' ? 'true' : 'false' ?>; window.SECTION_BOOKS = <?= json_encode(SECTION_TITLE_BOOKS, JSON_UNESCAPED_UNICODE) ?>; window.SECTION_SUBNUM = <?= json_encode(SECTION_SUBNUM_BOOKS, JSON_UNESCAPED_UNICODE) ?>;</script>
-<script src="app.js?v=28"></script>
-<script src="pages.js?v=54"></script>
+<script>window.BOOKS = <?= json_encode(array_values($books), JSON_UNESCAPED_UNICODE) ?>; window.SERVER_KEY = <?= GEMINI_API_KEY !== '' ? 'true' : 'false' ?>; window.SECTION_BOOKS = <?= json_encode(SECTION_TITLE_BOOKS, JSON_UNESCAPED_UNICODE) ?>; window.SECTION_SUBNUM = <?= json_encode(SECTION_SUBNUM_BOOKS, JSON_UNESCAPED_UNICODE) ?>; window.APP_TOC_ONLY = <?= $full ? 'false' : 'true' ?>;</script>
+<script src="app.js?v=32"></script>
+<script src="pages.js?v=66"></script>
 <script src="tocqs.js?v=8"></script>
 <script src="toc.js?v=37"></script>
 <script src="fulltext.js?v=4"></script>
+<script src="dalib.js?v=2"></script>
+<script src="info.js?v=3"></script>
+<?php if (!$full): ?><script>setMode('toc');</script><?php endif; ?>
 </body></html>

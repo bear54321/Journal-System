@@ -63,6 +63,7 @@
 - `php/`：Windows 可攜式 PHP（8.x，NTS x64），從 https://windows.php.net/download 下載解壓到 `php/`，並啟用 curl、openssl、gd、mbstring、fileinfo 擴充（複製 `php.ini-development` 為 `php.ini` 後取消註解）；也可以改用系統安裝的 PHP 或 XAMPP，`start.bat` 會自動尋找。
 - `img/<期刊名>/`：掃描影像（`001.jpg`…）。
 - `config.local.php`：複製 `config.local.example.php`，填入 Gemini 金鑰（或讓使用者在網頁「AI 設定」自己輸入）。
+- 本機 OCR（`ocr/python/`、`ocr/tesseract/`）：雙擊 `ocr/install-ocr.bat`，步驟見 `ocr/README.txt`。
 - `data/` 會在使用時自動建立編目資料。
 ## 線裝書（頁碼在中縫）
 - 在上方「資料類型」下拉選單選「線裝書」（選項：一般類型、期刊、線裝書、公報、報紙；存成這一期的 meta）。選了之後，分析時 AI 以書葉中縫（版心）上的頁（葉）次數字為主，並用較高解析度送圖。
@@ -85,3 +86,29 @@
 - 比對前 AI 輸出和標準答案都先經過同一套正規化（全形半形、標點、異體字、頁碼取較小者）。
 - 用法、標準答案格式、評測流程建議見 `eval/README.md`；自我檢查：`node eval/test.js`。
 - 標準答案、快取與報告放在 `eval/gold/`、`eval/cache/`、`eval/out/`，已加入 `.gitignore`。
+
+## 資料來源資料夾（影像）
+
+左側「資料」選單下方可以改影像的資料來源資料夾（和期刊目次一樣：選擇資料夾…／套用路徑／用預設），記在 `data/img_dir.json`。選單只列這個資料夾裡的期；影像刪掉後，`data/` 裡留下的篇目資料不再出現在選單（資料沒有刪除，影像放回來就會再出現）。選的資料夾在 `img/` 裡面（例如 `img\期刊`）時，期刊名仍以 `img/` 為起點，原本的篇目對得上。
+
+## 匯出上傳用 Excel（exportExcel.php）
+
+「匯出與還原」對話框的「匯出上傳用 Excel」：把目前這一期的篇目目錄與載體編目，存成後台上傳頁要的 63 欄 xlsx（`excel/<期刊名>.xlsx`），接著按「前往數位典藏上傳」檢查、上傳。
+
+- 每筆篇目一列（依篇目樹順序）：主要題名、作者、作者角色頭銜、專欄名稱、是否為廣告來自篇目；頁數是印刷頁碼起訖（「2-4」）；數位物件檔案名稱、檔案上傳是這筆涵蓋的影像（多張以換行分隔）。
+- 刊名、出版者、出版地、刊期、條碼號（沒填就用影像編號開頭的條碼）、語言、開放權限等來自載體編目。系統編號留空，由後台自動編號。
+- 一期資料含好幾期時，依影像編號「條碼-卷-期-頁」分期，對話框裡逐期填卷號與出版日期（記在 `data/<期刊>/xlsissue.json`）。
+- 不需要 PHP 的 zip 擴充：xlsx 用 zlib 自己打包。
+
+## 上傳編目 Excel 到數位典藏平台後台（dalib_upload.py）
+
+取代「後台 → 文獻資料管理 → 期刊 → 上傳 → 選檔、選狀態 → 送出」的手動流程。只用 Python 標準函式庫，用隨附的 `ocr\python` 執行。
+
+- **網頁**：左側選單「數位典藏上傳」列出 `excel/` 的 xlsx；選一個檔案，按「檢查（不寫入）」或「上傳」，伺服器會執行 `dalib_upload.py`（`dalibUpload.php`），結果與每列的錯誤（例如「檔案上傳 全文檔案不存在」）顯示在右側執行紀錄。處理期間工作臺其他畫面會暫停回應（`php -S` 單執行緒）。網頁版需要先在 `config.local.php` 設定帳密。
+
+- 把 xlsx 放進 `excel/`（已排除在 git 外），雙擊 `dalib_upload.bat` 會對整個資料夾做「僅檢查」。
+- 指令：`ocr\python\python.exe dalib_upload.py excel\檔名.xlsx [--mode check|insert|update] [--type journal|paper|gazztte|clip|book|archives]`
+  - `check`（預設）＝僅檢查，不寫入；`insert`＝僅新增資源；`update`＝上傳並覆蓋已存在資源。正式上傳前會再問一次（`--yes` 略過）。
+- 送出前會比對 Excel 標題列和後台要求的欄位；同名檔案已在「上傳歷史紀錄」裡上傳成功過就停下（`--force` 照傳）。
+- 送出後會等後台處理完，讀結果頁（`import/?historyid=N`）的狀態與錯誤列，依原因統計印出；有錯誤列就算「有問題」。送出當下的回應存在 `excel/上傳結果/`。
+- 帳密：`config.local.php` 加 `DALIB_USER`、`DALIB_PASS`（見 `config.local.example.php`），沒設定就在執行時詢問。登入失敗不會自動重試。

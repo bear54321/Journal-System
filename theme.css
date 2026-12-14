@@ -101,7 +101,8 @@ body { background: var(--bg) var(--page-glow) no-repeat; transition: background-
 /* 逐頁核對：同一張影像的其他題名（子列），縮排並用淡底色，和上一列是同一張影像 */
 .pv-row.sub { background: var(--surface-2); padding-top: 12px; padding-bottom: 12px; border-left-color: var(--line-strong); }
 .pv-row.sub .pv-pg { opacity: .75; }
-.pv-row.sub .pv-pg::before { content: "↳ "; color: var(--fg-3); }
+.pv-row.sub .pv-pg { white-space: nowrap; }
+.pv-row.sub .pv-pg::before { content: "└ "; color: var(--fg-3); }
 .pv-row.sub:hover { background: var(--accent-soft); }
 .pv-row.sub.sel { background: var(--accent-soft); border-left-color: var(--accent); }
 

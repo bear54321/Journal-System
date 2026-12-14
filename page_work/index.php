@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../lib.php';
+require_full_app(); // 只開放期刊目次時不能用（config.php 的 APP_MODULES）
 
 $book = isset($_GET['no']) ? trim((string)$_GET['no']) : '';
 if ($book === '' || preg_match('/[\x00-\x1f\\\\]/', $book) || strpos($book, '..') !== false

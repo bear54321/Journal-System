@@ -11,6 +11,12 @@ function out($text, $status = 200) {
   exit;
 }
 
+// 功能開關（config.php 的 APP_MODULES）：'all' 才開放期刊數位化等功能；只開放期刊目次時，數位化的端點開頭呼叫 require_full_app() 擋掉
+function app_full() { return APP_MODULES === 'all'; }
+function require_full_app() {
+  if (!app_full()) out('這個版本只開放「期刊目次」，這項功能未開放', 403);
+}
+
 function out_json($data) {
   out(json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 }
@@ -68,7 +74,7 @@ function ocr_post($path, $bytes, $timeout, $tries = 5, $connectTimeout = 3) {
 // ocr_post 的常用流程：服務沒啟動或回應不是 200 就直接回錯誤給前端；成功回傳解碼後的陣列
 function ocr_call($path, $bytes, $timeout) {
   list($resp, $code) = ocr_post($path, $bytes, $timeout);
-  if ($resp === false || $code === 0) out('本機 OCR 服務沒有啟動：請用 start.bat 啟動系統，或雙擊 ocr 資料夾裡的「start-ocr.bat」。', 502);
+  if ($resp === false || $code === 0) out('連不上 Chandra OCR：請確認 GPU 主機的服務已啟動，並用 start.bat（或 ocr 資料夾裡的「start-chandra-tunnel.bat」）開啟連線隧道。', 502);
   $j = json_decode($resp, true);
   if ($code !== 200 || !is_array($j)) out('本機 OCR 失敗：' . mb_substr((string)($j['error'] ?? $resp), 0, 200), 502);
   return $j;
@@ -116,6 +122,9 @@ function get_book($key = 'book') {
 function book_dir($base, $book) {
   return rtrim($base, '/\\') . DIRECTORY_SEPARATOR . rawurlencode($book);
 }
+// 區塊分割（全文分析、逐頁核對共用）的快取：data/<期>/fulltext/<網址編碼的影像編號>.json，由 ocrBlocks.php 寫入
+function fulltext_dir($book) { return book_dir(DATA_DIR, $book) . DIRECTORY_SEPARATOR . 'fulltext'; }
+function fulltext_file($book, $label) { return fulltext_dir($book) . DIRECTORY_SEPARATOR . rawurlencode($label) . '.json'; }
 
 // 每一期的資料檔（data/<網址編碼的期刊名>/ 底下）：檔名只在這裡寫，其他地方用 book_file($book, 'index') 取得路徑。
 // 打錯檔名不會報錯（read_json_file 找不到檔就回預設值，看起來像這一期沒資料），所以不要在別處手寫檔名
@@ -126,6 +135,7 @@ const BOOK_FILES = [
   'pageno'  => 'pageno.json',  // 印刷頁碼
   'pagerec' => 'pagerec.json', // 逐頁核對
   'tocmap'  => 'tocmap.json',  // 目錄對照
+  'xlsissue' => 'xlsissue.json', // 匯出上傳用 Excel 時各期填的卷號、出版日期（exportExcel.php）
 ];
 function book_file($book, $key) {
   return book_dir(DATA_DIR, $book) . DIRECTORY_SEPARATOR . BOOK_FILES[$key];
@@ -181,10 +191,31 @@ function is_image_file($name) { return isset(IMAGE_TYPES[strtolower(pathinfo($na
 function image_mime($path) { return IMAGE_TYPES[strtolower(pathinfo($path, PATHINFO_EXTENSION))] ?? null; }
 
 // 該期的影像檔，key = 影像編號（檔名去掉副檔名），依自然排序
+// 影像資料來源資料夾：使用者可在左側改成電腦上任一個資料夾（imgDir.php，記在 data/img_dir.json）；沒設定或找不到就用 IMG_DIR（img/）。
+// 期刊名＝這個資料夾底下的相對路徑，篇目等資料仍存在 data/<期刊名>/，所以換資料夾時，同名的期資料會沿用。
+function img_dir_config() { return DATA_DIR . DIRECTORY_SEPARATOR . 'img_dir.json'; }
+function img_root() {
+  static $root = null;
+  if ($root === null) {
+    $cfg = (string)(read_json_file(img_dir_config(), [])['dir'] ?? '');
+    $root = ($cfg !== '' && is_dir($cfg)) ? $cfg : IMG_DIR;
+  }
+  return $root;
+}
+// 選的資料夾在 img/ 裡面（例如 img\期刊）時，期刊名仍以 img/ 為起點（「期刊/三民主義半月刊…」），原本存在 data/ 的篇目才對得上。
+// 回傳 [期刊名的起點資料夾, 期刊名前綴]
+function img_base() {
+  $root = img_root(); $img = realpath(IMG_DIR); $real = realpath($root);
+  if ($img !== false && $real !== false && $real !== $img && stripos($real . DIRECTORY_SEPARATOR, $img . DIRECTORY_SEPARATOR) === 0) {
+    return [IMG_DIR, str_replace('\\', '/', substr($real, strlen($img) + 1)) . '/'];
+  }
+  return [$root, ''];
+}
 function img_dir($book) {
   // 影像資料夾可直接用期刊名（中文）命名，也接受網址編碼後的名稱
-  $plain = rtrim(IMG_DIR, '/\\') . DIRECTORY_SEPARATOR . $book;
-  return is_dir($plain) ? $plain : book_dir(IMG_DIR, $book);
+  $base = img_base()[0];
+  $plain = rtrim($base, '/\\') . DIRECTORY_SEPARATOR . $book;
+  return is_dir($plain) ? $plain : book_dir($base, $book);
 }
 
 function list_images($book) {
@@ -236,15 +267,11 @@ function scan_books($dir, $prefix, &$out, $depth = 0) {
     else scan_books($sub, $prefix . $name . '/', $out, $depth + 1);
   }
 }
+// 「資料」選單：只列影像資料來源資料夾裡的期（影像刪掉後，data/ 裡留下的篇目資料不會再出現在選單，但不會被刪除）
 function list_books() {
   $books = [];
-  if (is_dir(IMG_DIR)) scan_books(IMG_DIR, '', $books);
-  if (is_dir(DATA_DIR)) {
-    foreach (scandir(DATA_DIR) as $d) {
-      if ($d[0] !== '.' && is_dir(DATA_DIR . '/' . $d)) $books[rawurldecode($d)] = true;
-    }
-  }
-  $books = array_keys($books);
+  if (is_dir(img_root())) scan_books(img_root(), img_base()[1], $books);
+  $books = array_map('strval', array_keys($books));
   natcasesort($books);
   return array_values($books);
 }

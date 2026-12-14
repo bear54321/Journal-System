@@ -313,9 +313,21 @@ try {
   if ($dupId && !$allowDup) throw new RuntimeException("後台已有這一期（itemId {$dupId}），不重複新增（若確定要再新增一筆，請勾選「允許重複」）");
   $dupNote = $dupId ? "（注意：後台已有同一期 itemId {$dupId}，已勾選允許重複）" : '';
 
+  // 新到狀態交接：這一筆是 yes 時，同刊「比這一期舊」、還標 yes 的目次改成 no（後台列表一刊只留最新一期是「新」）。
+  // 比這一期新的不動（補登舊期時不會把真正最新的那期改掉）。
+  $newYes = $v('新到狀態') !== 'no';
+  $olderYes = [];
+  if ($newYes) {
+    $key = function ($y, $p, $mo) { return [(int)$y, (int)preg_replace('/\D.*$/', '', to_halfwidth_digits((string)$p)), (int)$mo]; };
+    $mine = $key($v('年'), $v('期'), $v('月'));
+    foreach (site_rows('JournalItem_data.action', 'itemId', ['rqDTO.status' => '', 'rqDTO.volume' => '', 'rqDTO.period' => '', 'rqDTO.year' => '', 'rqDTO.journalId' => $jid]) as $x)
+      if (($x['newStatus'] ?? '') === 'yes' && $key($x['year'] ?? '', $x['period'] ?? '', $x['month'] ?? '') < $mine) $olderYes[] = $x;
+  }
+  $olderLabel = implode('、', array_map(function ($x) { return trim((string)$x['year']) . '年第' . trim((string)$x['period']) . '期'; }, $olderYes));
+
   $label =($jname !== '' ? "《{$jname}》" : '') . "journalId {$jid}・" . ($v('卷') !== '' ? '卷' . $v('卷') . ' ' : '') . '期' . $v('期') . '・' . $v('年') . '年' . $v('月') . (preg_match('/^[\d-]+$/', $v('月')) ? '月' : '');
   if ($dry) {
-    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => true, 'message' => '試送通過（未儲存）：將新增到 ' . $label . '，附件 ' . $name . $dupNote . $matchNote];
+    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => true, 'message' => '試送通過（未儲存）：將新增到 ' . $label . '，附件 ' . $name . $dupNote . $matchNote . ($olderYes ? '；上傳後會把 ' . $olderLabel . ' 的新到狀態改成 no' : '')];
   } else {
     $data = [
       'rqDTO.status' => $v('狀態'), 'rqDTO.volume' => $v('卷'), 'rqDTO.period' => $v('期'), 'rqDTO.no' => $v('號'),
@@ -327,7 +339,28 @@ try {
     $j = json_decode($body, true);
     $itemId = is_array($j) ? ($j['result']['itemId'] ?? null) : null;
     if ($http !== 200 || !is_array($j) || ($j['code'] ?? 0) !== 200 || !$itemId) throw new RuntimeException('儲存失敗' . (is_array($j) && !empty($j['msg']) ? '：' . $j['msg'] : "（HTTP {$http}）"));
-    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => false, 'itemId' => $itemId, 'message' => '已新增到 ' . $label . '（itemId ' . $itemId . '）' . $dupNote . $matchNote];
+    // 前一期的新到狀態改 no：照後台「編輯目次」的表單送（先讀回原本欄位，只改 newStatus；不帶檔案，原附件保留）
+    $done = []; $failed = [];
+    foreach ($olderYes as $x) {
+      $lab = trim((string)$x['year']) . '年第' . trim((string)$x['period']) . '期';
+      try {
+        [$b] = site_call(TOC_SITE_BASE . 'JournalItem_findJournalItem.action', http_build_query(['rqDTO.itemId' => $x['itemId']]), true);
+        $o = json_decode($b, true)['result'] ?? null;
+        if (!is_array($o)) throw new RuntimeException('讀不到原資料');
+        $s = function ($k) use ($o) { return (string)($o[$k] ?? ''); };
+        [$b, $h] = site_call(TOC_SITE_BASE . 'JournalItem_save.action', [
+          'rqDTO.status' => $s('status'), 'rqDTO.volume' => $s('volume'), 'rqDTO.period' => $s('period'), 'rqDTO.no' => $s('no'),
+          'rqDTO.year' => $s('year'), 'rqDTO.month' => $s('month'), 'rqDTO.itemId' => (string)$x['itemId'], 'rqDTO.actionType' => 'edit',
+          'rqDTO.journalId' => (string)$jid, 'rqDTO.newStatus' => 'no',
+        ], true);
+        $r = json_decode($b, true);
+        if ($h !== 200 || ($r['code'] ?? 0) !== 200) throw new RuntimeException(is_array($r) && !empty($r['msg']) ? $r['msg'] : "HTTP {$h}");
+        $done[] = $lab;
+      } catch (RuntimeException $e) { $failed[] = $lab . '（' . $e->getMessage() . '）'; }
+    }
+    $prevNote = ($done ? '；已把 ' . implode('、', $done) . ' 的新到狀態改成 no' : '')
+      . ($failed ? '；但 ' . implode('、', $failed) . ' 的新到狀態沒改成功，請到後台手動改成 no' : '');
+    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => false, 'itemId' => $itemId, 'message' => '已新增到 ' . $label . '（itemId ' . $itemId . '）' . $dupNote . $matchNote . $prevNote];
   }
 } catch (RuntimeException $e) {
   $result = ['time' => date('Y-m-d H:i:s'), 'ok' => false, 'dry' => $dry, 'message' => $e->getMessage()];

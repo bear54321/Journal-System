@@ -10,6 +10,7 @@ $tmp = getenv('SMOKE_DIR');
 if (!$tmp || !is_dir($tmp)) { fwrite(STDERR, "SMOKE_DIR 未設定\n"); exit(2); }
 define('DATA_DIR', $tmp . '/data');
 define('IMG_DIR', $tmp . '/img');
+define('APP_MODULES', 'all'); // 測試要用到全部端點
 define('SKIP_LOCAL_CONFIG', true); // 不讀 config.local.php：測試絕不能用到真正的 Gemini 金鑰或後台帳密
 if (getenv('SMOKE_OCR_URL')) define('OCR_LOCAL_URL', getenv('SMOKE_OCR_URL')); // 指到測試用的假 OCR 服務
 

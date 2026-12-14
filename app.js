@@ -3,11 +3,11 @@ const $ = id => document.getElementById(id);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id' + Date.now() + Math.random().toString(16).slice(2));
 const YES_NO = ['目錄顯示', '數位物件前台開放權限', '前台可否下載', '是否製作浮水印'];
 const META_GROUPS = [
-  ['書目', ['刊名', '報刊名第一字', '報刊第一字筆畫', '關鍵詞主題', '專刊名稱', '刊期', '出版者', '出版地', '卷號', '條碼號']],
+  ['書目', ['刊名', '刊期', '出版者', '出版地', '卷號', '條碼號']],
   ['出版日期', ['西元出版日期(完整)', '出版年', '出版月', '出版日']],
-  ['館藏與開放', ['語言', '典藏單位', '目錄顯示', '數位物件前台開放權限', '數位物件開放限制', '前台可否下載', '是否製作浮水印']]
+  ['館藏與開放', ['語言', '典藏單位', '主題展', '目錄顯示', '數位物件前台開放權限', '數位物件開放限制', '前台可否下載', '是否製作浮水印']]
 ];
-const META_DEFAULT = { '語言': '中文', '典藏單位': '中研院近史所', '目錄顯示': '是', '數位物件前台開放權限': '是', '數位物件開放限制': '限登入/IP範圍', '前台可否下載': '是', '是否製作浮水印': '是', '線裝書': '否' };
+const META_DEFAULT = { '語言': '中文', '典藏單位': '中研院近史所', '主題展': '', '目錄顯示': '是', '數位物件前台開放權限': '是', '數位物件開放限制': '限登入/IP範圍', '前台可否下載': '是', '是否製作浮水印': '是', '線裝書': '否' };
 
 // 全形數字 ０-９ 轉半形（其他字元不動）。全站只有這一份；pages.js、tocqs.js 都用它（eval/tools/check-conventions.js 會檢查）
 const toHalfWidth = s => String(s).replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
@@ -550,8 +550,24 @@ $('collapseAll').onclick = () => { walk(n => { n.collapsed = n.children.length >
 /* ---------- 雜誌編目 ---------- */
 document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(); });
 function parseDate(v) { const m = v.trim().match(/^(\d{4})(?:[-\/.](\d{1,2})(?:[-\/.](\d{1,2}))?)?$/); return m ? [m[1], m[2] ? String(+m[2]) : '', m[3] ? String(+m[3]) : ''] : ['', '', '']; }
-function buildMeta() {
-  const meta = issue().meta, body = $('metaBody');
+// 西元出版日期(完整)只收 YYYY-MM-DD（例如 1954-07-15）。1954/7/15、1954.7.15 會自動補成標準格式；空白可以；其他回傳 null
+function normDate(v) {
+  v = toHalfWidth(String(v || '').trim()); if (!v) return '';
+  const m = v.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/); if (!m) return null;
+  const y = +m[1], mo = +m[2], d = +m[3], dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return m[1] + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+}
+// 存檔前檢查出版日期；格式不對時提示並回傳 false
+function checkMetaDate(body) {
+  const c = body.querySelector('[data-key="西元出版日期(完整)"]'); if (!c) return true;
+  const v = normDate(c.value);
+  if (v === null) { toast('西元出版日期請填成 YYYY-MM-DD，例如 1954-07-15'); c.focus(); return false; }
+  if (v !== c.value) { c.value = v; c.dispatchEvent(new Event('input', { bubbles: true })); }
+  return true;
+}
+function buildMeta(body = $('metaBody')) { // 載體編目對話框與「期刊資訊」頁共用
+  const meta = issue().meta;
   body.replaceChildren();
   META_GROUPS.forEach(([legend, keys]) => {
     const fs = make('fieldset'); fs.append(make('legend', '', legend));
@@ -564,6 +580,7 @@ function buildMeta() {
       } else {
         ctl = make('input'); ctl.type = 'text'; ctl.value = meta[k] || '';
         if (['出版年', '出版月', '出版日'].includes(k)) ctl.disabled = true;
+        if (k === '西元出版日期(完整)') { ctl.placeholder = 'YYYY-MM-DD，例如 1954-07-15'; ctl.maxLength = 10; ctl.inputMode = 'numeric'; ctl.addEventListener('blur', () => { const v = normDate(ctl.value); ctl.classList.toggle('bad', v === null); if (v) { ctl.value = v; ctl.dispatchEvent(new Event('input', { bubbles: true })); } }); }
       }
       ctl.dataset.key = k; lab.append(ctl); grid.append(lab);
     });
@@ -571,13 +588,13 @@ function buildMeta() {
   });
   const field = k => body.querySelector(`[data-key="${k}"]`);
   field('西元出版日期(完整)').addEventListener('input', e => {
-    const [y, m, d] = parseDate(e.target.value);
+    const [y, m, d] = /^\d{4}-\d{2}-\d{2}$/.test(e.target.value.trim()) ? parseDate(e.target.value) : ['', '', ''];
     field('出版年').value = y; field('出版月').value = m; field('出版日').value = d;
   });
-  field('刊名').addEventListener('input', e => { field('報刊名第一字').value = [...e.target.value.trim()][0] || ''; });
 }
 $('openMeta').onclick = () => { if (!issue().id) return toast('請先選擇期刊'); buildMeta(); if (typeof decorateMeta === 'function') decorateMeta(); $('metaDlg').showModal(); };
 $('metaSave').onclick = () => {
+  if (!checkMetaDate($('metaBody'))) return;
   const is = issue(), meta = { ...is.meta };
   $('metaBody').querySelectorAll('[data-key]').forEach(c => { meta[c.dataset.key] = c.value.trim(); });
   api('saveMeta.php', { book: is.id, meta: JSON.stringify(meta) })
@@ -816,3 +833,35 @@ $('tocAdd').onclick = () => {
   sortEntries(); $('tocDlg').close(); renderTree(); persist();
   toast(`已加入 ${added} 筆篇目，請再逐筆核對`);
 };
+/* ---------- 影像資料來源資料夾（逐頁核對、篇目目錄、全文分析的「資料」選單）：記在伺服器 data/img_dir.json；空白＝預設 img/ ---------- */
+// 選單只列這個資料夾底下的期；換資料夾後重新載入頁面（期清單在載入頁面時產生）
+function imgDirShow(d) {
+  $('imgDirInput').value = d.dir || '';
+  $('imgDirInput').placeholder = '預設：' + (d.default || 'img 資料夾');
+  const note = $('imgDirNote'); note.classList.toggle('warn', !d.exists);
+  note.textContent = d.exists ? `目前：${d.effective}${d.dir ? '' : '（預設）'}，共 ${d.books} 期` : '找不到資料夾：' + d.effective + '（暫時改用預設的 img 資料夾）';
+}
+if (!window.APP_TOC_ONLY) api('imgDir.php', { action: 'getdir' }).then(t => imgDirShow(parse(t, {}))).catch(e => { $('imgDirNote').textContent = '讀取資料夾設定失敗：' + e.message; });
+async function imgSetDir(v) {
+  const btns = [$('imgDirApply'), $('imgDirReset'), $('imgDirBrowse')]; btns.forEach(b => { b.disabled = true; });
+  try {
+    const d = parse(await api('imgDir.php', { action: 'setdir', dir: v }), {});
+    imgDirShow(d);
+    flushSave(); if (typeof pnoFlush === 'function') await pnoFlush(); if (typeof recFlush === 'function') await recFlush();
+    toast(d.dir ? '已改用資料夾：' + d.dir + '，重新載入中…' : '已改回預設的 img 資料夾，重新載入中…');
+    setTimeout(() => location.reload(), 600);
+  } catch (e) { toast('設定資料夾失敗：' + e.message); btns.forEach(b => { b.disabled = false; }); }
+}
+// 「選擇資料夾…」：沿用期刊目次的 Windows 選擇資料夾視窗（uploadToc.php?action=pickdir 只回傳選到的路徑）
+$('imgDirBrowse').onclick = async () => {
+  const b = $('imgDirBrowse'), label = b.textContent;
+  b.disabled = true; b.textContent = '請在跳出的視窗選擇…';
+  try {
+    const d = parse(await api('uploadToc.php', { action: 'pickdir', dir: $('imgDirInput').value }), {});
+    if (d.dir) { $('imgDirInput').value = d.dir; b.textContent = label; await imgSetDir(d.dir); return; }
+  } catch (e) { toast(e.message); }
+  b.disabled = false; b.textContent = label;
+};
+$('imgDirApply').onclick = () => imgSetDir($('imgDirInput').value);
+$('imgDirReset').onclick = () => imgSetDir('');
+$('imgDirInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); imgSetDir($('imgDirInput').value); } });

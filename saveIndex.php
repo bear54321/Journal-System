@@ -1,6 +1,7 @@
 <?php
 // 儲存整期篇目：saveIndex.php  book=<期刊>  tmpData=<JSON，以 uid 為鍵的扁平物件>
 require_once __DIR__ . '/lib.php';
+require_full_app(); // 只開放期刊目次時不能用（config.php 的 APP_MODULES）
 
 require_post();
 $book = get_book();

@@ -8,6 +8,7 @@ if (function_exists('ini_set')) @ini_set('memory_limit', '512M'); // 大尺寸�
 require_once __DIR__ . '/lib.php';
 
 require_post();
+if (($_POST['mode'] ?? '') !== 'ocr') require_full_app(); // 只開放期刊目次時，只留框選辨識（期刊目次頁也用）
 set_time_limit(300); // Gemini 回應可能要數十秒，預設的 30 秒會被 PHP 中斷
 
 // 框選辨識（本機 OCR）：把裁好的小圖轉給本機 OCR 服務（ocr/server.py），不需要 Gemini 金鑰，也不耗 API 額度
@@ -19,7 +20,92 @@ if (($_POST['mode'] ?? '') === 'ocr') { // 框選辨識一律走本機 OCR
   out_json(['text' => trim(str_replace(["\r", "\n"], '', (string)($j['text'] ?? ''))), 'model' => OCR_LOCAL_LABEL]);
 }
 
+// ---- 區塊模式（blocks=1）：前端先用 ocrBlocks.php 把頁面切成區塊（Chandra，存在 data/<期>/fulltext/），這裡只讀那份結果 ----
+$blockMode = (($_POST['blocks'] ?? '') === '1') && in_array($_POST['mode'] ?? 'page', ['page', 'batch'], true);
+function page_blocks($book, $label) { // 依閱讀順序排好的區塊；沒有分割結果就回錯誤
+  $j = read_json_file(fulltext_file($book, $label), null);
+  if (!is_array($j) || !isset($j['blocks'])) out('這一頁還沒有區塊分割的結果，請重新分析一次（會先做區塊分割）', 400);
+  $b = $j['blocks']; usort($b, function ($x, $y) { return (int)$x['order'] - (int)$y['order']; });
+  return $b;
+}
+function block_text($b) { // 區塊文字接成一行：去掉換行、漢字之間的空白（直排標題常被輸出成「女 婦 華 中」）、Markdown 標題的 #
+  $t = preg_replace('/^#+\s*/u', '', trim(str_replace(["\r", "\n"], ' ', (string)($b['text'] ?? ''))));
+  return trim(preg_replace('/(?<=\p{Han})\s+(?=\p{Han})/u', '', $t));
+}
+function split_role($t) { // 「某某著」→ [某某, 著]
+  return preg_match('/^(.{2,10}?)(撰述|編譯|口述|筆述|著|撰|譯|述|編|輯|纂)$/u', $t, $m) ? [$m[1], $m[2]] : [$t, ''];
+}
+function blocks_page_no($texts) { // 頁碼：區塊文字裡的數字（「( 9 )」→ 9）；有多個取最小
+  return ai_page(implode(' ', $texts));
+}
+// 目錄頁：主要題名一律寫成「《刊名》卷期目錄」（例如《三台文史資料選輯》一至八期目錄、《軍中文藝》第二期目錄）
+// 判斷：有 25 字以內、含「目錄／目次」的標題、頁眉或短文字區塊（Gemini 模式另外由 Gemini 回答 is_toc）。
+// 卷期：先找那個目錄標題區塊，再找其他短區塊裡的「第二期」「一至八期」「第三卷第六期」；刊名：載體編目的刊名，沒填就用目錄標題去掉卷期與「目錄」後剩下的字
+const TOC_NUM = '[〇零一二三四五六七八九十百千0-9０-９]+';
+function toc_issue_text($t) {
+  $n = TOC_NUM; $r = "(?:第\s*)?{$n}(?:\s*[至到~～\-－]\s*(?:第\s*)?{$n})?";
+  return preg_match("/(?:{$r}\s*卷\s*)?{$r}\s*[期號]|{$r}\s*卷/u", (string)$t, $m) ? preg_replace('/\s+/u', '', $m[0]) : '';
+}
+function toc_page_title($blocks, $journal, $force = false) {
+  $head = null; $short = [];
+  foreach ($blocks as $b) {
+    $t = block_text($b); $l = (string)($b['label'] ?? '');
+    if ($t === '' || mb_strlen($t) > 25 || !in_array($l, ['Section-Header', 'Title', 'Page-Header', 'Text'], true)) continue;
+    $short[] = $t;
+    if ($head === null && preg_match('/目\s*[錄録录次]/u', $t)) $head = $t;
+  }
+  if ($head === null && !$force) return '';
+  $issue = $head !== null ? toc_issue_text($head) : '';
+  if ($issue === '') foreach ($short as $t) if (($issue = toc_issue_text($t)) !== '') break;
+  $journal = trim(str_replace(['《', '》'], '', (string)$journal));
+  if ($journal === '' && $head !== null) {
+    $rest = trim(str_replace(['《', '》', $issue], '', preg_replace('/目\s*[錄録录次]/u', '', $head)));
+    if (mb_strlen($rest) >= 2 && mb_strlen($rest) <= 20) $journal = $rest;
+  }
+  return ($journal !== '' ? '《' . $journal . '》' : '') . $issue . '目錄';
+}
+function toc_article($title) { return ['title' => $title, 'column_name' => '', 'author' => '', 'author_role' => '', 'is_ad' => false, 'uncertain' => [], 'alts' => [], 'diff' => []]; }
+function book_journal($book) { $m = read_json_file(book_file($book, 'meta'), []); return (string)($m['刊名'] ?? ''); }
+
+// 本機 OCR 的區塊模式：Chandra 標為「標題」的區塊當題名，頁眉／頁腳裡的數字當頁碼（不再另外辨識）
+function blocks_local($blocks, $journal = '') {
+  $arts = []; $pg = [];
+  $tocTitle = toc_page_title($blocks, $journal);
+  foreach ($blocks as $b) {
+    $t = block_text($b); $l = (string)($b['label'] ?? '');
+    if ($l === 'Section-Header' && mb_strlen($t) >= 2 && mb_strlen($t) <= 60) $arts[] = ['title' => $t, 'column_name' => '', 'author' => '', 'author_role' => '', 'is_ad' => false, 'uncertain' => [], 'alts' => [], 'diff' => []];
+    if (($l === 'Page-Header' || $l === 'Page-Footer') && ai_page($t) !== '') $pg[] = $t;
+  }
+  $p = blocks_page_no($pg);
+  if ($tocTitle !== '') $arts = [toc_article($tocTitle)]; // 目錄頁：目錄裡的欄目、篇名都不當這一頁的題名
+  return ['articles' => $arts, 'printed_page' => $p, 'printed_raw' => implode('、', $pg)];
+}
+
+// 期刊資訊（mode=meta）：辨識一張影像（通常是封面），回傳載體編目欄位的草稿。只填影像上印出來的；結果由前端填入表單，人工核對後才存檔
+const META_AI_KEYS = ['刊名', '刊期', '出版者', '出版地', '卷號', '西元出版日期(完整)'];
+// 本機 OCR：用區塊分割的結果（前端先呼叫 ocrBlocks.php）。刊名＝面積最大的標題區塊（沒有標題區塊就用 20 字以內面積最大的文字區塊）；
+// 出版者＝以「印行／出版／發行／編印」結尾的區塊（去掉這兩個字）。其他欄位本機不判斷
+function meta_local($blocks) {
+  $res = array_fill_keys(META_AI_KEYS, '');
+  $area = function ($b) { $bb = (array)($b['bbox'] ?? [0, 0, 0, 0]); return max(0, $bb[2] - $bb[0]) * max(0, $bb[3] - $bb[1]); };
+  $best = null; $bestText = null;
+  foreach ($blocks as $b) {
+    $t = block_text($b); $l = (string)($b['label'] ?? ''); if ($t === '') continue;
+    if (in_array($l, ['Section-Header', 'Title'], true) && mb_strlen($t) <= 30 && ($best === null || $area($b) > $area($best))) $best = $b;
+    if (in_array($l, ['Text', 'Section-Header', 'Title'], true) && mb_strlen($t) <= 20 && ($bestText === null || $area($b) > $area($bestText))) $bestText = $b;
+    if ($res['出版者'] === '' && preg_match('/^(.{2,30}?)(印行|出版|發行|編印)$/u', $t, $m)) $res['出版者'] = $m[1];
+  }
+  $pick = $best ?: $bestText;
+  if ($pick) $res['刊名'] = block_text($pick);
+  return $res;
+}
+
 // 整頁分析（本機 OCR）：mode=page / batch + engine=local。用 ocr/server.py 的規則式分析，不需要 Gemini 金鑰
+if (($_POST['engine'] ?? '') === 'local' && ($_POST['mode'] ?? '') === 'meta') {
+  $mbook = get_book(); $ml = (string)($_POST['page'] ?? '');
+  require_image($mbook, $ml, list_images($mbook));
+  out_json(meta_local(page_blocks($mbook, $ml)) + ['model' => OCR_LOCAL_LABEL]);
+}
 if (($_POST['engine'] ?? '') === 'local' && in_array($_POST['mode'] ?? 'page', ['page', 'batch', 'toc'], true)) {
   require_curl();
   $lbook = get_book();
@@ -33,6 +119,7 @@ if (($_POST['engine'] ?? '') === 'local' && in_array($_POST['mode'] ?? 'page', [
   $lout = [];
   foreach (array_values($llabels) as $lk => $l) {
     $l = (string)$l;
+    if ($blockMode) { require_image($lbook, $l, $limgs); $lout[$l] = blocks_local(page_blocks($lbook, $l), book_journal($lbook)); continue; }
     $bytes = read_image($lbook, $l, $limgs);
     $j = ocr_call($lpath . '?thread=' . $lthread . '&first=' . ((($_POST['first'] ?? '') === '1' && $lk === 0) ? '1' : '0'), $bytes, 180);
     if ($lmode === 'toc') {
@@ -65,8 +152,8 @@ if (($_POST['mode'] ?? '') === 'test') {
 }
 
 $book = get_book();
-$mode = in_array($_POST['mode'] ?? '', ['toc', 'batch', 'ocr', 'pageno'], true) ? $_POST['mode'] : 'page'; // pageno：只重新辨識頁碼（頁碼不連續的頁自動重辨用）
-if ($mode !== 'ocr') ensure_initial($book); // 第一次 AI 分析前，先記下這一期的最初狀態
+$mode = in_array($_POST['mode'] ?? '', ['toc', 'batch', 'ocr', 'pageno', 'meta'], true) ? $_POST['mode'] : 'page'; // pageno：只重新辨識頁碼（頁碼不連續的頁自動重辨用）
+if ($mode !== 'ocr' && $mode !== 'meta') ensure_initial($book); // 第一次 AI 分析前，先記下這一期的最初狀態
 $thread = (($_POST['thread'] ?? '') === '1'); // 線裝書模式：頁碼以中縫（版心）為主
 $first = (($_POST['first'] ?? '') === '1');   // 這次的第一張影像是整本資料的第一頁（用來判斷封面）
 $images = list_images($book);
@@ -212,6 +299,32 @@ if ($mode === 'ocr') {
     . "- page 是目錄上的頁碼，沒有就留空。\n"
     . "- level：頂層篇目為 0，子篇目為 1。\n"
     . "- 若這一頁不是目錄，entries 回傳空陣列。\n" . $rules];
+} elseif ($mode === 'meta') {
+  $str = ['type' => 'STRING'];
+  $schema = ['type' => 'OBJECT', 'properties' => array_fill_keys(META_AI_KEYS, $str), 'required' => META_AI_KEYS];
+  $parts[] = ['text' => "這是一份期刊的封面或版權頁掃描影像。請讀出下列資料，只填影像上實際印出來的內容；看不到就回空字串，不要推測：\n"
+    . "- 刊名：期刊名稱。\n"
+    . "- 刊期：出版頻率（如「月刊」「半月刊」「季刊」），影像上有印才填。\n"
+    . "- 出版者：出版或印行單位，去掉「印行」「出版」「發行」等字（例如「國防部總政治部印行」填「國防部總政治部」）。\n"
+    . "- 出版地：出版地點，影像上有印才填。\n"
+    . "- 卷號：卷期，照影像上印的寫（例如「第三卷第六期」「2」）。\n"
+    . "- 西元出版日期(完整)：出版日期，寫成西元 YYYY-MM-DD（例如 1954-07-15）；年、月、日缺任何一項就回空字串。民國 N 年 = 西元 N+1911 年。\n"];
+} elseif ($blockMode) {
+  // 區塊模式：文字一律用 OCR 區塊的結果，Gemini 只負責「哪個區塊是題名／作者／專欄／頁碼」
+  $ints = ['type' => 'ARRAY', 'items' => ['type' => 'INTEGER']];
+  $article = ['type' => 'OBJECT', 'properties' => ['title_blocks' => $ints, 'author_blocks' => $ints, 'column_blocks' => $ints, 'is_ad' => ['type' => 'BOOLEAN']], 'required' => ['title_blocks']];
+  $blockRules = "影像後面附有 OCR 把這一頁切出的區塊清單（#編號、類型、位置百分比、文字）。文字已經辨識好，你只要歸類，不要自己辨識、改寫或補字：\n"
+    . "- articles：這一頁上開頭的每一篇文章。title_blocks 填題名所在的區塊編號（題名跨多個區塊就依閱讀順序列出），author_blocks 填作者的區塊編號，column_blocks 填專欄名稱的區塊編號，沒有就給空陣列；is_ad 是否為廣告。沒有文章標題就回傳空陣列。\n"
+    . "- page_blocks：印在這一頁上的頁碼所在的區塊編號；沒有就給空陣列。\n"
+    . "- is_toc：這一頁是不是這本刊物的目錄（目次）頁。是的話 articles 給空陣列即可。\n";
+  if ($mode === 'page') {
+    $schema = ['type' => 'OBJECT', 'properties' => ['articles' => ['type' => 'ARRAY', 'items' => $article], 'page_blocks' => $ints, 'is_toc' => ['type' => 'BOOLEAN']], 'required' => ['articles', 'page_blocks', 'is_toc']];
+    $parts[] = ['text' => "這是一份單頁掃描影像。\n" . $blockRules];
+  } else {
+    $page = ['type' => 'OBJECT', 'properties' => ['index' => ['type' => 'INTEGER'], 'articles' => ['type' => 'ARRAY', 'items' => $article], 'page_blocks' => $ints, 'is_toc' => ['type' => 'BOOLEAN']], 'required' => ['index', 'articles', 'page_blocks', 'is_toc']];
+    $schema = ['type' => 'OBJECT', 'properties' => ['pages' => ['type' => 'ARRAY', 'items' => $page]], 'required' => ['pages']];
+    $parts[] = ['text' => '以下是同一期連續的 ' . count($labels) . " 張掃描影像，依序編號 1 到 " . count($labels) . "，每張影像後面是它自己的區塊清單。請對每一張影像各回傳 pages 的一筆資料，index 是該影像的編號。\n" . $blockRules];
+  }
 } else {
   $article['properties']['uncertain'] = ['type' => 'ARRAY', 'items' => ['type' => 'STRING', 'enum' => ['title', 'author', 'column_name']]];
   if ($mode === 'page') {
@@ -245,11 +358,23 @@ function load_strip($path, $x0, $x1, $y0, $y1) {
   ob_start(); imagejpeg($dst, null, 90); $out = ob_get_clean();
   return ['image/jpeg', $out];
 }
+$pageBlocks = [];
 foreach ($labels as $k => $l) {
   $imgPath = require_image($book, $l, $images);
   list($mime, $bytes) = load_image($imgPath, $edge);
   if ($mode === 'batch') $parts[] = ['text' => '第 ' . ($k + 1) . ' 張影像：'];
   $parts[] = ['inline_data' => ['mime_type' => $mime, 'data' => base64_encode($bytes)]];
+  if ($blockMode) {
+    $fj = read_json_file(fulltext_file($book, $l), null);
+    $W = max(1, (int)($fj['width'] ?? 1)); $H = max(1, (int)($fj['height'] ?? 1));
+    $pageBlocks[$l] = page_blocks($book, $l);
+    $lines = [];
+    foreach ($pageBlocks[$l] as $b) {
+      $bb = (array)($b['bbox'] ?? [0, 0, 0, 0]); $pc = function ($v, $d) { return (int)round($v / $d * 100); };
+      $lines[] = '#' . (int)$b['order'] . ' [' . (string)($b['label'] ?? '') . '] (' . $pc($bb[0], $W) . '%,' . $pc($bb[1], $H) . '%)-(' . $pc($bb[2], $W) . '%,' . $pc($bb[3], $H) . '%)：' . mb_substr(block_text($b), 0, 120);
+    }
+    $parts[] = ['text' => ($mode === 'batch' ? '第 ' . ($k + 1) . ' 張影像的' : '') . "區塊清單：\n" . ($lines ? implode("\n", $lines) : '（沒有區塊）')];
+  }
   if ($mode === 'pageno' && !$thread) {
     foreach ([['下緣（頁腳）', 0, 1, 0.86, 1.0], ['上緣（頁眉）', 0, 1, 0.0, 0.14], ['左側邊緣（下半部）', 0, 0.22, 0.35, 1.0], ['右側邊緣（下半部）', 0.78, 1, 0.35, 1.0]] as $sp) {
       $s = load_strip($imgPath, $sp[1], $sp[2], $sp[3], $sp[4]);
@@ -299,6 +424,40 @@ foreach (($data['candidates'][0]['content']['parts'] ?? []) as $part) {
 }
 $result = json_decode($text, true);
 if (!is_array($result)) out('Gemini 沒有回傳可讀的結果', 502);
+
+if ($mode === 'meta') {
+  $out = [];
+  foreach (META_AI_KEYS as $k) $out[$k] = clean_text(trim((string)($result[$k] ?? '')));
+  $out['model'] = $usedModel; out_json($out);
+}
+
+// 區塊模式：把 Gemini 給的區塊編號換成區塊文字，整理成和一般模式相同的格式
+if ($blockMode) {
+  $journal = book_journal($book);
+  $toPage = function ($p, $blocks) use ($journal) {
+    $byNo = []; foreach ($blocks as $b) $byNo[(int)$b['order']] = block_text($b);
+    $pick = function ($nos) use ($byNo) { $o = []; foreach ((array)$nos as $n) if (isset($byNo[(int)$n]) && $byNo[(int)$n] !== '') $o[] = $byNo[(int)$n]; return $o; };
+    $arts = [];
+    foreach ((array)($p['articles'] ?? []) as $a) {
+      $title = implode('', $pick($a['title_blocks'] ?? []));
+      if ($title === '') continue;
+      $auth = $pick($a['author_blocks'] ?? []); $role = '';
+      if (count($auth) === 1) list($auth[0], $role) = split_role($auth[0]);
+      $arts[] = ['title' => $title, 'column_name' => implode('、', $pick($a['column_blocks'] ?? [])), 'author' => implode('、', $auth), 'author_role' => $role, 'is_ad' => !empty($a['is_ad']), 'uncertain' => []];
+    }
+    $pg = $pick($p['page_blocks'] ?? []);
+    $tocTitle = toc_page_title($blocks, $journal, !empty($p['is_toc'])); // Gemini 說是目錄頁，或區塊裡有「目錄」標題
+    if ($tocTitle !== '') $arts = [toc_article($tocTitle)];
+    return ['articles' => $arts, 'printed_page' => blocks_page_no($pg), 'printed_raw' => implode('、', $pg)];
+  };
+  if ($mode === 'page') { $r = $toPage($result, $pageBlocks[$labels[0]]); unset($r['printed_raw']); $r['model'] = $usedModel; out_json($r); }
+  $byLabel = [];
+  foreach (($result['pages'] ?? []) as $p) {
+    $i = (int)($p['index'] ?? 0) - 1;
+    if (isset($labels[$i])) $byLabel[$labels[$i]] = $toPage($p, $pageBlocks[$labels[$i]]);
+  }
+  out_json(['pages' => (object)$byLabel, 'model' => $usedModel]);
+}
 
 $clean = function (&$rows) {}; // 不再對結果套用規則（原本：專欄名稱是刊名的一部分就清空）
 if (isset($result['articles'])) $clean($result['articles']);

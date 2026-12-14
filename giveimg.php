@@ -1,6 +1,7 @@
 <?php
 // 取得影像：giveimg.php?b=<期刊>&p=<影像編號>
 require_once __DIR__ . '/lib.php';
+require_full_app(); // 只開放期刊目次時不能用（config.php 的 APP_MODULES）
 
 $book = get_book('b');
 $page = isset($_GET['p']) ? (string)$_GET['p'] : '';

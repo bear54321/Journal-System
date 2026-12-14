@@ -50,16 +50,19 @@ const pvTail = label => (label.length > 12 ? label.slice(-7) : label); // …000
 function pvResolved(i) { // 這頁實際歸屬的標題：自己有標題就用自己的，否則往前找
   const pages = issue().pages;
   for (let k = i; k >= 0; k--) {
-    const r = pvRec()[pages[k].label];
-    if (r && r.own) { const all = [r, ...(r.more || [])].filter(x => x.title); if (all.length) return all[all.length - 1]; } // 同一張影像有多個題名時，後面接續的是最後一個
+    const r = pvRec()[pages[k].label]; if (!r) continue;
+    // 同一張影像有多個題名時，後面接續的是最後一個。沿用前頁的頁也可以用「＋」新增題名（前半是上一篇的續頁、後半開始新的一篇）：
+    // 那一頁本身仍歸前一篇，它後面的頁才接在新增的題名之後
+    const all = (r.own ? [r, ...(r.more || [])] : (k < i ? (r.more || []) : [])).filter(x => x.title);
+    if (all.length) return all[all.length - 1];
   }
   return null;
 }
 function pvStatus(i) {
   const r = pvRec()[issue().pages[i].label];
   if (!r) return 'none';
-  if (!r.own) return 'inh';
-  if (!r.title || (r.more || []).some(m => !m.title)) return 'bad';
+  if (!r.own && !(r.more || []).length) return 'inh';
+  if ((r.own && !r.title) || (r.more || []).some(m => !m.title)) return 'bad';
   return r.ok && (r.more || []).every(m => m.ok) ? 'ok' : 'review';
 }
 // 同一張影像的其他題名（子列）的狀態
@@ -247,7 +250,16 @@ async function callAnalyze(is, params) {
     }
   }
 }
-const analyzeOne = async (is, p) => { const res = await callAnalyze(is, { page: p.label, mode: 'page', ...engineParam(), ...firstParam(is, [p]) }); const r = toRec(res); carryPnoFlags(is.rec[p.label], r); applyAiPno(is, p, r, res.printed_page, res.model); return r; };
+// 分析前先做區塊分割（ocrBlocks.php；已分割過的頁直接用存檔），之後的辨識都以區塊為準（blocks=1）。
+// 分割完成後，正在看的這一頁會在影像上顯示區塊
+async function ensureBlocks(is, labels) {
+  for (const label of labels) {
+    await api('ocrBlocks.php', { book: is.id, page: label, action: 'get', force: '0', tiles: '1' });
+    if (PB.book === is.id && PB.cached) PB.cached[label] = PB.cached[label] || { blocks: 1 };
+    if (is === issue() && pbCurLabel() === label && !PB.busy) { PB.on = true; pbLoad(); }
+  }
+}
+const analyzeOne = async (is, p) => { await ensureBlocks(is, [p.label]); const res = await callAnalyze(is, { page: p.label, mode: 'page', blocks: '1', ...engineParam(), ...firstParam(is, [p]) }); const r = toRec(res); carryPnoFlags(is.rec[p.label], r); applyAiPno(is, p, r, res.printed_page, res.model); return r; };
 
 const engineParam = () => (PV.engine === 'local' ? { engine: 'local' } : {});
 // 這一批的第一張是整本資料的第一頁時，告訴 AI（用來判斷封面）
@@ -322,7 +334,8 @@ async function runBatch(redo) {
       const g = groups[next++];
       g.forEach(p => b.active.add(p.label)); markWorking(is, g, b); // 這一批開始：清單上標示「分析中」
       try {
-        const res = await callAnalyze(is, { pages: JSON.stringify(g.map(p => p.label)), mode: 'batch', ...engineParam(), ...firstParam(is, g) });
+        await ensureBlocks(is, g.map(p => p.label));
+        const res = await callAnalyze(is, { pages: JSON.stringify(g.map(p => p.label)), mode: 'batch', blocks: '1', ...engineParam(), ...firstParam(is, g) });
         if (res.model) b.models.add(res.model);
         g.forEach(p => { const x = res.pages && res.pages[p.label]; if (x) { const old = is.rec[p.label], nr = toRec(x); carryPnoFlags(old, nr); is.rec[p.label] = nr; applyAiPno(is, p, nr, x.printed_page, res.model); } else b.fail.push(p.label); });
       } catch (e) {
@@ -419,7 +432,7 @@ $('pvToc').onclick = async () => {
 $('pvStop').onclick = () => { if (PV.batch) PV.batch.stop = true; };
 
 /* ---------- 影像（滾輪縮放、拖曳） ---------- */
-function pvApplyView() { const i = $('pvImg'); i.style.width = pvView.nw * pvView.s + 'px'; i.style.height = pvView.nh * pvView.s + 'px'; i.style.left = pvView.x + 'px'; i.style.top = pvView.y + 'px'; }
+function pvApplyView() { for (const i of [$('pvImg'), $('pvBlocks')]) { i.style.width = pvView.nw * pvView.s + 'px'; i.style.height = pvView.nh * pvView.s + 'px'; i.style.left = pvView.x + 'px'; i.style.top = pvView.y + 'px'; } }
 function pvFit() {
   const box = $('pvViewer'), img = $('pvImg');
   if (!box.clientWidth || !box.clientHeight) { setTimeout(pvFit, 200); return; }
@@ -455,9 +468,9 @@ function pvZoom(f, cx, cy) {
 })();
 function pvShowImage() {
   const is = issue(), p = is.pages[PV.sel];
-  if (!p) { $('pvImg').removeAttribute('src'); $('pvTag').textContent = ''; PV.lastSrc = ''; return; }
+  if (!p) { $('pvImg').removeAttribute('src'); $('pvTag').textContent = ''; PV.lastSrc = ''; pbPageChanged(); return; }
   const src = imgUrl(is.id, p.label);
-  if (src !== PV.lastSrc) { cancelPick(); PV.lastSrc = src; $('pvImg').src = src; }
+  if (src !== PV.lastSrc) { cancelPick(); PV.lastSrc = src; $('pvImg').src = src; pbPageChanged(); }
   $('pvTag').textContent = `第 ${PV.sel + 1} 頁・…${pvTail(p.label)}` + (p.pno ? `・頁碼 ${p.pno}` : '');
 }
 
@@ -471,7 +484,7 @@ function pvConfirm(i) {
   const p = issue().pages[i], r = pvRec()[p.label];
   if (!r) { pvRec()[p.label] = Object.assign(blankRec(), { ok: true }); }
   else if (r.own && !r.title) { toast('這一頁缺題名：請填寫，或改為「沿用前頁」'); return false; }
-  else if (r.own && (r.more || []).some(m => !m.title.trim())) { PV.sub = r.more.findIndex(m => !m.title.trim()); PV.sel = i; PV.collapsed = false; toast('這一張影像有題名空白的題名：請填寫，或刪除它'); pvRender({ keepScroll: true }); return false; }
+  else if ((r.more || []).some(m => !m.title.trim())) { PV.sub = r.more.findIndex(m => !m.title.trim()); PV.sel = i; PV.collapsed = false; toast('這一張影像有題名空白的題名：請填寫，或刪除它'); pvRender({ keepScroll: true }); return false; }
   else { r.ok = true; (r.more || []).forEach(m => { m.ok = true; }); }
   recSaveSoon(issue());
   propagatePno(i);
@@ -546,11 +559,7 @@ function pnoField(i) {
     if (e.key === 'Enter') { e.preventDefault(); commit(); if (pvConfirm(i)) pvSelect(i + 1); }
     if (e.key === 'Escape') inp.blur();
   };
-  const plus = h('button', 'link-btn', '接續前頁 +1'); plus.type = 'button';
-  plus.onclick = () => { const q = is.pages[i - 1]; if (!q || !isNumPno(q.pno)) return toast('前一頁沒有數字頁碼'); inp.value = String(pnoLast(q.pno) + 1); commit(); };
-  const clr = h('button', 'link-btn', '清除'); clr.type = 'button';
-  clr.onclick = () => { inp.value = ''; commit(); };
-  row.append(inp, plus, clr); f.append(lab, row);
+  row.append(inp); f.append(lab, row);
   const fl = pnoFlagged(is, i), frag = document.createDocumentFragment();
   if (fl) {
     const hint = h('div', 'pv-hint full pno-warn');
@@ -599,6 +608,22 @@ function pvEditor(i) {
   if (!r.own) {
     const res = pvResolved(i);
     wrap.append(h('div', 'pv-hint full', i === 0 ? '這是第一頁，前面沒有任何一頁，沒有標題可以沿用。若這一頁是封面或有標題，請按「這頁有新標題」，或按「重新分析這一頁」讓 AI 判斷是否為封面。' : (res ? `↳ 這一頁沒有新標題，歸入前面的「${res.title}」。` : '↳ 這一頁沒有新標題，但前面也沒有標題可以沿用。')));
+    if (res) { // 續頁上也可能印著作者、專欄（例如作者署名在文末）：這裡改的是所屬那一篇的資料（和那一篇的首頁同一份）
+      const f0 = pvFindRec(res), oi = f0 ? issue().pages.findIndex(q => q.label === f0.label) : -1;
+      const refOwner = () => { if (oi < 0) return; if (f0.k >= 0) updateSubRow(oi, f0.k); else updateRowSummary(oi); };
+      const field = (label, key) => {
+        const f = h('div', 'f'), lab = h('label', '', label);
+        const inp = h('input'); inp.type = 'text'; inp.value = res[key] || ''; inp.dataset.k = key;
+        inp.oninput = () => { res[key] = inp.value; touch(res); refOwner(); };
+        inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); if (pvConfirm(i)) pvSelect(i + 1); } if (e.key === 'Escape') inp.blur(); };
+        const row = h('div', 'fi-row'); row.append(aiPickBtn(key, inp, res, refOwner), inp); f.append(lab, row); return f;
+      };
+      wrap.append(h('div', 'pv-hint full', `下面的欄位屬於「${res.title}」這一篇${oi >= 0 ? `（第 ${oi + 1} 頁開始）` : ''}，修改會同步到那一篇。`));
+      wrap.append(field('作者', 'author'), field('專欄名稱', 'column'));
+      const adl = h('label', 'f'); const cb = h('input'); cb.type = 'checkbox'; cb.checked = !!res.ad; cb.onchange = () => { res.ad = cb.checked; touch(res); refOwner(); };
+      adl.style.flexDirection = 'row'; adl.style.alignItems = 'center'; adl.style.gap = '6px'; adl.append(cb, document.createTextNode('廣告／啟事'));
+      wrap.append(field('作者角色（如「譯」）', 'role'), adl);
+    }
   } else {
     if (r.sectionSrc && r.sectionSrc !== 'printed' && r.section) { // 欄目標題不是這一頁印出來的：請館員核對
       const msg = r.sectionSrc === 'carried' ? `欄目標題「${r.section}」是沿用前面頁面的（這一頁沒有印出欄目標題），請核對；不對就直接修改題名。` : r.sectionSrc === 'toc' ? `欄目標題「${r.section}」來自本期目錄（這一頁沒有印出），請核對。` : `已依目錄校正欄目：${r.sectionNote}。請核對。`;
@@ -629,6 +654,7 @@ function pvEditor(i) {
   tog.hidden = i === 0 && r.own; // 第一頁沒有前一頁，不能改為沿用前頁
   tog.onclick = () => { r.own = !r.own; touch(r); pvRender({ focus: r.own }); };
   acts.append(ok, tog);
+  if ((r.more || []).length < 6) acts.append(addSubBtn(i, r)); // 同一張影像上還有另一篇
   const re = h('button', 'btn', '重新分析這一頁'); re.type = 'button';
   re.onclick = async () => {
     const eng = await askEngine();   // 先問：API（Gemini）或本機 OCR
@@ -650,6 +676,22 @@ function pvEditor(i) {
   return wrap;
 }
 
+// 「＋ 本頁另一篇」：在這張影像下面新增一篇（同一張影像上有兩篇以上；沿用前頁的頁按了＝上半是前一篇的續頁、下半開始新的一篇）
+function addSubBtn(i, r) {
+  const b = h('button', 'btn', '＋ 本頁另一篇'); b.type = 'button';
+  b.title = '這張影像上還有另一篇文章：在下面新增一列填它的題名（藍線上的「＋」則是「下一張影像開始新的一篇」）';
+  b.onclick = () => { r.more = r.more || []; r.more.push(blankSub()); r.ok = false; PV.sel = i; PV.sub = r.more.length - 1; PV.collapsed = false; recSaveSoon(issue()); pvRender({ keepScroll: true, focus: true }); };
+  return b;
+}
+// 調整同一張影像上各篇的順序（順序決定合併篇目目錄時的先後，以及後面的續頁接在哪一篇之後：最後一篇）
+function moveSub(i, k, d) {
+  const is = issue(), r = is.rec[is.pages[i].label], j = k + d;
+  if (!r || !r.more || j < 0 || j >= r.more.length) return;
+  [r.more[k], r.more[j]] = [r.more[j], r.more[k]];
+  if (PV.sel === i && PV.sub === k) PV.sub = j;
+  recSaveSoon(is); pvRender({ keepScroll: true });
+}
+
 // 同一張影像的其他題名（子列）的編輯區
 function pvSubEditor(i, k) {
   const is = issue(), p = is.pages[i], r = is.rec[p.label], m = r.more[k];
@@ -664,7 +706,9 @@ function pvSubEditor(i, k) {
     inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); confirmSub(); } if (e.key === 'Escape') inp.blur(); };
     const row = h('div', 'fi-row'); row.append(aiPickBtn(key, inp, m, refresh), inp); f.append(lab, row); return f;
   };
-  wrap.append(h('div', 'pv-hint full', `這是影像 ${i + 1} 上的第 ${k + 2} 個題名（和上一列是同一張影像，右邊顯示的是同一張圖）。`));
+  wrap.append(h('div', 'pv-hint full', r.own
+    ? `這是影像 ${i + 1} 上的第 ${k + 2} 篇（和上一列是同一張影像，右邊顯示的是同一張圖）。`
+    : `這是影像 ${i + 1} 上的第 ${k + 2} 篇：這張影像前半是前一篇的續頁，這一篇從這張影像開始（右邊顯示的是同一張圖）。`));
   wrap.append(field('題名', 'title', true), field('作者', 'author'), field('專欄名稱', 'column'), field('作者角色（如「譯」）', 'role'));
   const adl = h('label', 'f'); const cb = h('input'); cb.type = 'checkbox'; cb.checked = !!m.ad; cb.onchange = () => { m.ad = cb.checked; touch(m); refresh(); };
   adl.style.flexDirection = 'row'; adl.style.alignItems = 'center'; adl.style.gap = '6px'; adl.append(cb, document.createTextNode('廣告／啟事'));
@@ -672,7 +716,7 @@ function pvSubEditor(i, k) {
   const acts = h('div', 'pv-acts full');
   const ok = h('button', 'btn primary'); ok.type = 'button'; ok.innerHTML = (k + 1 < r.more.length ? '確認，下一個題名' : '確認，下一頁') + ' <kbd>Enter</kbd>';
   ok.onclick = confirmSub;
-  const del = h('button', 'btn danger', '刪除這個題名'); del.type = 'button';
+  const del = h('button', 'btn danger', '刪除這一篇'); del.type = 'button';
   del.onclick = () => { r.more.splice(k, 1); PV.sub = null; recSaveSoon(is); pvRender({ keepScroll: true }); toast('已刪除這個題名（篇目目錄裡已存在的那一筆不會被刪除）'); };
   acts.append(ok, del); wrap.append(acts);
   return wrap;
@@ -686,19 +730,36 @@ function updateSubRow(i, k) {
   updateRowSummary(i); // 影像本身的狀態（所有題名都確認才算已確認）
 }
 // 新增題名：貼在目前這一頁左側的藍色直線上（蘋果風格的圓形「＋」）
-function addTitleBtn(i, r) {
+// 按下去：下一張影像改成「這頁有新標題」（新的一篇從下一張影像開始），並跳到那一頁填題名；這一頁不變。
+// （以前是在同一張影像下面新增子題名；已有的子題名仍會顯示、可刪除）
+function addTitleBtn(i) {
   const b = h('button', 'add-title-btn'); b.type = 'button';
-  b.title = '新增題名：這張影像上還有另一個題名（例如同一頁有兩篇）'; b.setAttribute('aria-label', '新增題名');
+  b.title = '下一張影像開始新的一篇：把下一頁改成「這頁有新標題」，並跳過去填題名'; b.setAttribute('aria-label', '下一張影像開始新的一篇');
   b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>';
-  b.onclick = e => { e.stopPropagation(); r.more = r.more || []; r.more.push(blankSub()); r.ok = false; PV.sel = i; PV.sub = r.more.length - 1; PV.collapsed = false; recSaveSoon(issue()); pvRender({ focus: true }); };
+  b.onclick = e => {
+    e.stopPropagation();
+    const is = issue(), q = is.pages[i + 1]; if (!q) return;
+    const rn = is.rec[q.label] || (is.rec[q.label] = blankRec());
+    if (rn.own) toast('下一頁本來就有自己的標題');
+    else { rn.own = true; touch(rn); } // 和「這頁有新標題」按鈕相同
+    PV.sel = i + 1; PV.sub = null; PV.collapsed = false; pvRender({ focus: true });
+  };
   return b;
 }
 function pvSubRow(i, k, m) {
   const is = issue(), p = is.pages[i], sel = i === PV.sel && PV.sub === k;
   const row = h('div', 'pv-row sub' + (sel ? ' sel' : '')); row.dataset.i = i; row.dataset.k = k;
-  const pg = h('div', 'pv-pg', `${i + 1}-${k + 2}`); pg.append(h('small', '', pvTail(p.label)));
+  const pg = h('div', 'pv-pg', `第 ${k + 2} 篇`); pg.append(h('small', '', '同一張影像'));
+  pg.title = `影像 ${i + 1}（${p.label}）上的第 ${k + 2} 篇`;
   const mid = h('div'), tt = h('div', 'pv-tt'), sub = h('div', 'pv-sub'), badge = h('span', 'badge');
-  mid.append(tt, sub); row.append(pg, h('div', 'pv-pno none', ''), mid, badge);
+  const mv = h('div', 'pv-pno none sub-move'), n = (issue().rec[p.label].more || []).length;
+  if (n > 1) [['↑', -1, '往前移'], ['↓', 1, '往後移']].forEach(([t, d, lab]) => {
+    const b = h('button', 'sub-mv', t); b.type = 'button'; b.title = lab + '（調整同一張影像上各篇的順序）'; b.setAttribute('aria-label', lab);
+    b.disabled = (d < 0 && k === 0) || (d > 0 && k === n - 1);
+    b.onclick = e => { e.stopPropagation(); moveSub(i, k, d); };
+    mv.append(b);
+  });
+  mid.append(tt, sub); row.append(pg, mv, mid, badge);
   subRefs[i + '-' + k] = { tt, sub, badge }; updateSubRow(i, k);
   if (sel && !PV.collapsed) row.append(pvSubEditor(i, k));
   if (sel) row.title = PV.collapsed ? '點一下展開編輯區' : '點一下收合編輯區';
@@ -811,7 +872,7 @@ function pvRender(opts = {}) {
   box.replaceChildren();
   for (const k in rowRefs) delete rowRefs[k];
   for (const k in subRefs) delete subRefs[k];
-  { const sr = is.rec[(is.pages[PV.sel] || {}).label]; if (PV.sub != null && !(sr && sr.own && sr.more && PV.sub < sr.more.length)) PV.sub = null; }
+  { const sr = is.rec[(is.pages[PV.sel] || {}).label]; if (PV.sub != null && !(sr && sr.more && PV.sub < sr.more.length)) PV.sub = null; }
   if (!n) box.append(h('div', 'empty', is.id ? '這一期沒有影像。請把圖檔放進 img 資料夾裡這一期的資料夾。' : '請先在左下角的「資料」選單選擇一筆資料。'));
   is.pages.forEach((p, i) => {
     const s = pvStatus(i);
@@ -827,9 +888,9 @@ function pvRender(opts = {}) {
     if (mainSel) row.title = PV.collapsed ? '點一下展開編輯區' : '點一下收合編輯區';
     row.onclick = () => { if (mainSel) { PV.collapsed = !PV.collapsed; pvRender({ keepScroll: true }); } else if (i === PV.sel) { PV.sub = null; PV.collapsed = false; pvRender({ keepScroll: true }); } else pvSelect(i); }; // 再點一次目前這一頁：收合 ⇄ 展開
     const rr = is.rec[p.label];
-    if (i === PV.sel && rr && rr.own && (rr.more || []).length < 6) row.append(addTitleBtn(i, rr)); // 目前這一頁：藍色直線上的「＋」，新增這張影像的另一個題名
+    if (i === PV.sel && i + 1 < is.pages.length) row.append(addTitleBtn(i)); // 目前這一頁：藍色直線上的「＋」，下一張影像開始新的一篇
     box.append(row);
-    if (rr && rr.own && rr.more) rr.more.forEach((m, k) => box.append(pvSubRow(i, k, m))); // 同一張影像的其他題名：接在這一頁下面
+    if (rr && rr.more) rr.more.forEach((m, k) => box.append(pvSubRow(i, k, m))); // 同一張影像的其他題名：接在這一頁下面
   });
   PV.flash.clear();
   pvShowImage();
@@ -859,8 +920,14 @@ function applyToCatalog() {
         cur = { id: uid(), title: m.title, column: m.column || '', ad: !!m.ad, author: m.author || '', role: m.role || '', page1: p.label, page2: p.label, pageList: [], collapsed: false, children: [] };
         entries.push(cur);
       });
-    } else if (cur) cur.page2 = p.label;
-    else orphan++;
+    } else {
+      if (cur) cur.page2 = p.label; else if (!(r && (r.more || []).some(m => m.title))) orphan++;
+      // 沿用前頁的頁用「＋」新增的題名：這張影像前半歸上一篇，新增的題名從這張影像開始各自一筆
+      (r && r.more || []).filter(m => m.title).forEach(m => {
+        cur = { id: uid(), title: m.title, column: m.column || '', ad: !!m.ad, author: m.author || '', role: m.role || '', page1: p.label, page2: p.label, pageList: [], collapsed: false, children: [] };
+        entries.push(cur);
+      });
+    }
   });
   if (orphan) notes.push(`開頭 ${orphan} 頁沒有標題可歸屬，不會出現在篇目裡`);
   const msg = `將產生 ${entries.length} 筆篇目` + (is.entries.length ? `，並取代目前篇目目錄裡的 ${is.entries.length} 筆（含層級與排序）` : '') + '。' + (notes.length ? '\n\n注意：\n・' + notes.join('\n・') : '') + '\n\n確定套用？';
@@ -872,9 +939,10 @@ $('pvApply').onclick = applyToCatalog;
 
 /* ---------- 模式切換與快速鍵 ---------- */
 function setMode(m) {
-  $('app').classList.toggle('mode-pages', m === 'pages'); $('app').classList.toggle('mode-catalog', m === 'catalog'); $('app').classList.toggle('mode-toc', m === 'toc'); $('app').classList.toggle('mode-fulltext', m === 'fulltext');
+  if (window.APP_TOC_ONLY) m = 'toc'; // 只開放期刊目次：其他畫面一律導向期刊目次
+  $('app').classList.toggle('mode-info', m === 'info'); $('app').classList.toggle('mode-pages', m === 'pages'); $('app').classList.toggle('mode-catalog', m === 'catalog'); $('app').classList.toggle('mode-toc', m === 'toc'); $('app').classList.toggle('mode-fulltext', m === 'fulltext'); $('app').classList.toggle('mode-dalib', m === 'dalib');
   document.querySelectorAll('#modeSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m));
-  if (m === 'toc') tocRender(); else if (m === 'fulltext') ftRender(); else if (m === 'catalog') renderAll(); else { renderIssueSelect(); pvRender(); pvFit(); }
+  if (m === 'info') infoRender(); else if (m === 'toc') tocRender(); else if (m === 'fulltext') ftRender(); else if (m === 'dalib') dlRender(); else if (m === 'catalog') renderAll(); else { renderIssueSelect(); pvRender(); pvFit(); }
 }
 document.querySelectorAll('#modeSeg button').forEach(b => { b.onclick = () => setMode(b.dataset.m); });
 document.addEventListener('keydown', e => {
@@ -1004,6 +1072,23 @@ function quickSelectClose() {
   QS.cur = null; q.sel.classList.add('out'); q.menu && q.menu.classList.add('out');
   setTimeout(() => { q.sel.remove(); q.menu && q.menu.remove(); }, 260);
 }
+// 框選／區塊選單的「新增為本頁另一篇」：用這段文字當題名，在目前這張影像新增一篇（同「＋ 本頁另一篇」），並打開它的編輯區；
+// 之後再點作者、專欄等區塊，就會填進這一篇。這一頁有自己的標題但主要題名還空白時，先填主要題名
+function qsAddArticle(text) {
+  const is = issue(), i = PV.sel, p = is.pages[i]; if (!p) return;
+  const r = is.rec[p.label];
+  if (!r) { toast('這一頁還沒有分析：請先按「分析這一頁」或「手動填寫」'); return; }
+  if (r.own && !String(r.title || '').trim()) {
+    r.title = text; touch(r); PV.sub = null;
+    toast('這一頁的主要題名還是空的，已先填入主要題名：' + text);
+  } else {
+    r.more = r.more || [];
+    if (r.more.length >= 6) { toast('一張影像最多 7 篇'); return; }
+    r.more.push({ ...blankSub(), title: text }); r.ok = false; PV.sub = r.more.length - 1;
+    recSaveSoon(is); toast(`已新增第 ${r.more.length + 1} 篇：${text}（再點作者等區塊，會填進這一篇）`);
+  }
+  PV.sel = i; PV.collapsed = false; quickSelectClose(); pvRender({ keepScroll: true });
+}
 function quickSelectFill(key, text) {
   const inp = document.querySelector('#pvRows .pv-edit input[data-k="' + key + '"]');
   if (!inp) { toast('這一頁還沒有可填的欄位：請先按「這頁有新標題」或「手動填寫」，再框選一次'); return false; }
@@ -1037,24 +1122,34 @@ function quickSelectStart(e, box) {
     if (QS.cur !== q) return; // 辨識途中使用者已經框選別處或按了 Esc
     if (!text) { sel.className = 'pv-sel qs-sel qs-empty'; toast('框選範圍內沒有辨識到文字，請重新框選'); setTimeout(() => { if (QS.cur === q) quickSelectClose(); }, 700); return; }
     sel.className = 'pv-sel done qs-sel';
-    const menu = q.menu = h('div', 'qs-menu'); menu.onpointerdown = ev => ev.stopPropagation();
-    const head = h('div', 'qs-text', text); head.title = text;
-    const list = h('div', 'qs-list');
-    QS_FIELDS.forEach(([key, label]) => {
-      const b = h('button', 'qs-item'); b.type = 'button'; b.append(h('span', 'qs-star'), h('span', '', label));
-      b.onclick = () => { if (quickSelectFill(key, text)) { toast('已填入「' + label + '」：' + text); quickSelectClose(); } };
-      list.append(b);
-    });
-    const x2 = h('button', 'qs-close', '×'); x2.type = 'button'; x2.title = '關閉（Esc）'; x2.onclick = quickSelectClose;
-    menu.append(x2, head, list); box.append(menu);
-    // 優先放在區域右側，其次左側、下方、上方，選第一個不蓋住區域、也不超出視窗的位置；都放不下就貼齊邊緣
-    const mw = menu.offsetWidth, mh = menu.offsetHeight, clampY = v => Math.min(Math.max(6, v), br.height - mh - 6), clampX = v => Math.min(Math.max(6, v), br.width - mw - 6);
-    const cands = [[rx + rw + 10, clampY(ry + rh / 2 - mh / 2)], [rx - mw - 10, clampY(ry + rh / 2 - mh / 2)], [clampX(rx), ry + rh + 10], [clampX(rx), ry - mh - 10]];
-    const fit = c => c[0] >= 6 && c[1] >= 6 && c[0] + mw <= br.width - 6 && c[1] + mh <= br.height - 6;
-    const [mx, my] = cands.find(fit) || [clampX(rx + rw + 10), clampY(ry + rh / 2 - mh / 2)];
-    menu.style.left = mx + 'px'; menu.style.top = my + 'px';
+    qsShowMenu(q, text, rx, ry, rw, rh, [['新增為本頁另一篇', () => qsAddArticle(text), 'add']]);
   };
   box.addEventListener('pointermove', move); box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+}
+// 在區域旁跳出「填入哪個欄位」的選單（框選文字與區塊分割共用）。rx…rh 是相對 pvViewer 的畫面座標；
+// extra：額外的動作 [[文字, 函式]]，排在欄位下方（區塊分割用來放「刪除區塊」）
+function qsShowMenu(q, text, rx, ry, rw, rh, extra = []) {
+  const box = $('pvViewer'), br = box.getBoundingClientRect();
+  const menu = q.menu = h('div', 'qs-menu'); menu.onpointerdown = ev => ev.stopPropagation();
+  const head = h('div', 'qs-text', text); head.title = text;
+  const list = h('div', 'qs-list');
+  QS_FIELDS.forEach(([key, label]) => {
+    const b = h('button', 'qs-item'); b.type = 'button'; b.append(h('span', 'qs-star'), h('span', '', label));
+    b.onclick = () => { if (quickSelectFill(key, text)) { toast('已填入「' + label + '」：' + text); quickSelectClose(); } };
+    list.append(b);
+  });
+  extra.forEach(([label, fn, kind = 'del']) => { // kind：'del'（紅色、垃圾桶）或 'add'（新增一篇）
+    const b = h('button', 'qs-item qs-' + kind); b.type = 'button'; b.append(h('span', 'qs-' + kind + '-ic'), h('span', '', label)); b.onclick = fn;
+    list.append(b);
+  });
+  const x2 = h('button', 'qs-close', '×'); x2.type = 'button'; x2.title = '關閉（Esc）'; x2.onclick = quickSelectClose;
+  menu.append(x2, head, list); box.append(menu);
+  // 優先放在區域右側，其次左側、下方、上方，選第一個不蓋住區域、也不超出視窗的位置；都放不下就貼齊邊緣
+  const mw = menu.offsetWidth, mh = menu.offsetHeight, clampY = v => Math.min(Math.max(6, v), br.height - mh - 6), clampX = v => Math.min(Math.max(6, v), br.width - mw - 6);
+  const cands = [[rx + rw + 10, clampY(ry + rh / 2 - mh / 2)], [rx - mw - 10, clampY(ry + rh / 2 - mh / 2)], [clampX(rx), ry + rh + 10], [clampX(rx), ry - mh - 10]];
+  const fit = c => c[0] >= 6 && c[1] >= 6 && c[0] + mw <= br.width - 6 && c[1] + mh <= br.height - 6;
+  const [mx, my] = cands.find(fit) || [clampX(rx + rw + 10), clampY(ry + rh / 2 - mh / 2)];
+  menu.style.left = mx + 'px'; menu.style.top = my + 'px';
 }
 const QS = { cur: null, busy: false, space: false };
 document.addEventListener('keydown', e => {
@@ -1064,6 +1159,91 @@ document.addEventListener('keydown', e => {
 document.addEventListener('keyup', e => { if (e.key === ' ') { QS.space = false; $('pvViewer').classList.remove('pan-ready'); } });
 $('pvViewer').addEventListener('pointerdown', e => { if (QS.cur && QS.cur.menu && !e.target.closest('.qs-menu') && !QS.busy && (e.shiftKey || QS.space || e.button === 1)) quickSelectClose(); }, true);
 $('pvViewer').title = '拖曳框選文字（本機 OCR），再選要填入的欄位；Shift＋拖曳或滑鼠中鍵移動影像';
+
+/* ---------- 區塊分割：用 OCR（ocrBlocks.php，與「全文分析」共用快取）把這一頁切成區塊，點區塊 → 選單 → 填入左側欄位 ----------
+   影像下方的「區塊分割」按鈕切換顯示。開著時換頁：已分析過的頁自動顯示，沒分析過的頁要再按一次（Chandra 每頁約 30 秒，避免換頁就卡住）。 */
+const PB = { on: false, busy: false, label: '', data: null, cached: null, book: '' };
+const pbCurLabel = () => { const p = issue().pages[PV.sel]; return p ? p.label : ''; };
+function pbBtn() {
+  const b = $('pvBlk'); b.disabled = PB.busy;
+  b.classList.toggle('on', !!PB.data);
+  b.textContent = PB.busy ? '區塊分割中…' : PB.data ? '隱藏區塊' : '區塊分割';
+}
+function pbClear() { PB.data = null; PB.label = ''; $('pvBlocks').replaceChildren(); $('pvBlocks').hidden = true; if (QS.cur && QS.cur.block) quickSelectClose(); pbBtn(); }
+async function pbCachedList() {
+  const id = issue().id;
+  if (PB.book !== id || !PB.cached) {
+    PB.book = id; PB.cached = {};
+    try { PB.cached = JSON.parse(await api('ocrBlocks.php', { book: id, action: 'list' })).pages || {}; } catch (e) { PB.cached = {}; }
+  }
+  return PB.cached;
+}
+async function pbLoad() {
+  const label = pbCurLabel(), id = issue().id; if (!label || PB.busy) return;
+  PB.busy = true; pbBtn();
+  try {
+    const d = JSON.parse(await api('ocrBlocks.php', { book: id, page: label, action: 'get', force: '0', tiles: '1' }));
+    if (PB.cached && PB.book === id) PB.cached[label] = { blocks: d.blocks.length };
+    if (pbCurLabel() === label && PB.on) { PB.data = d; PB.label = label; pbDraw(); if (!d.cached) toast(`已切出 ${d.blocks.length} 個區塊：點區塊可把文字填入左側欄位`); }
+  } catch (e) { toast(e.message || String(e)); }
+  PB.busy = false; pbBtn();
+}
+function pbDraw() {
+  const d = PB.data, W = d.width, H = d.height, layer = $('pvBlocks');
+  layer.replaceChildren(...d.blocks.map((b, i) => {
+    const [x0, y0, x1, y1] = b.bbox, el = h('div', 'ft-box'); el.dataset.k = ftKind(b.label); el.dataset.i = i;
+    el.style.left = (x0 / W * 100) + '%'; el.style.top = (y0 / H * 100) + '%';
+    el.style.width = (Math.max(0, x1 - x0) / W * 100) + '%'; el.style.height = (Math.max(0, y1 - y0) / H * 100) + '%';
+    el.title = `#${b.order} ${ftName(b.label)}` + (b.text ? '：' + b.text.slice(0, 40) : '');
+    if (b.bbox_est) el.classList.add('est');
+    el.append(h('span', 'ft-badge', b.order));
+    // 平移影像（Shift／空白鍵／中鍵）照常；一般左鍵點區塊不要觸發框選文字
+    el.addEventListener('pointerdown', e => { if (!(e.button === 1 || e.shiftKey || QS.space)) e.stopPropagation(); });
+    el.addEventListener('click', e => { if (e.shiftKey || QS.space) return; e.stopPropagation(); pbPick(i, el); });
+    return el;
+  }));
+  layer.hidden = false;
+}
+function pbPick(i, el) {
+  const b = PB.data.blocks[i];
+  const text = String(b.text || '').replace(/\s*\n\s*/g, '').trim(); // 直排多行接成一行（欄位都是單行）
+  quickSelectClose();
+  const box = $('pvViewer'), br = box.getBoundingClientRect(), r = el.getBoundingClientRect();
+  const rx = r.left - br.left, ry = r.top - br.top, rw = r.width, rh = r.height;
+  const sel = h('div', 'pv-sel done qs-sel');
+  sel.style.left = rx + 'px'; sel.style.top = ry + 'px'; sel.style.width = rw + 'px'; sel.style.height = rh + 'px';
+  box.append(sel);
+  const q = QS.cur = { sel, menu: null, block: true };
+  const del = [['刪除區塊', () => pbDelete(b)]];
+  if (text) qsShowMenu(q, text, rx, ry, rw, rh, [['新增為本頁另一篇', () => qsAddArticle(text), 'add'], ...del]);
+  else { // 圖片或沒有文字的區塊：沒有可填的文字，只能刪除
+    qsShowMenu(q, `#${b.order} ${ftName(b.label)}區塊（沒有文字可填）`, rx, ry, rw, rh, del);
+    q.menu.querySelectorAll('.qs-item:not(.qs-del)').forEach(x => x.remove());
+  }
+}
+// 刪除區塊：從快取（與「全文分析」共用）刪掉，之後兩邊都不再顯示；要找回來只能重新分析這一頁
+async function pbDelete(b) {
+  const d = PB.data, label = PB.label; if (!d) return;
+  quickSelectClose();
+  try {
+    await api('ocrBlocks.php', { book: issue().id, page: label, action: 'delete', order: String(b.order) });
+    if (PB.data !== d) return;
+    d.blocks = d.blocks.filter(x => x !== b); pbDraw();
+    if (PB.cached && PB.cached[label]) PB.cached[label].blocks = d.blocks.length;
+    toast(`已刪除區塊 #${b.order}`);
+  } catch (e) { toast(e.message || String(e)); }
+}
+async function pbPageChanged() {
+  pbClear();
+  if (!PB.on) return;
+  const label = pbCurLabel(); if (!label) return;
+  const c = await pbCachedList();
+  if (c[label] && pbCurLabel() === label && PB.on) pbLoad();
+}
+$('pvBlk').onclick = () => {
+  if (PB.data) { PB.on = false; pbClear(); return; }
+  PB.on = true; pbLoad();
+};
 
 /* ---------- 框選圖片文字 → AI 辨識填入欄位（欄位左側的彩色「AI」按鈕） ---------- */
 function cancelPick() {
@@ -1149,8 +1329,8 @@ function aiPickBtn(key, inp, r, refresh, vctx) {
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && PV.pick && !PV.pick.busy) cancelPick(); });
 
 /* ---------- 載體編目：刊名欄位旁的 AI 按鈕（分析第一頁封面的標題，當作載體的題名；只用本機 OCR） ---------- */
-function decorateMeta() {
-  const inp = $('metaBody').querySelector('[data-key="刊名"]'); if (!inp) return;
+function decorateMeta(body = $('metaBody')) {
+  const inp = body.querySelector('[data-key="刊名"]'); if (!inp) return;
   const stripCover = t => String(t || '').replace(/-封面$/, '');
   const row = h('div', 'fi-row'); inp.parentNode.insertBefore(row, inp);
   const btn = h('button', 'ai-btn'); btn.type = 'button';
