@@ -148,6 +148,7 @@ $books = $full ? list_books() : [];
       <button class="btn" type="button" id="tocBatch" title="勾選要辨識的檔案（一次最多 20 筆）；結果存成草稿，清單以 🤖 標示">批次辨識…</button>
       <button class="btn" type="button" id="tocDry"title="登入後台、找期刊、檢查重複，但不儲存">試送（不儲存）</button>
       <label class="toc-allowdup" title="預設關閉：後台已有同一期（同期刊、同年、同卷、同期）時不會新增。勾選後會略過這項檢查，後台會多出一筆重複的資料（只能到後台刪除）"><input type="checkbox" id="tocAllowDup"> 允許重複</label>
+      <label class="toc-allowdup" title="預設勾選：上傳預覽上裁好的樣子（自動裁邊、手動裁切、裁掉的鄰頁殘影）；PDF 會每頁裁好後重新組成 PDF。取消勾選則上傳資料夾裡的原檔"><input type="checkbox" id="tocCropped" checked> 上傳裁切後的檔案</label>
       <button class="btn primary" type="button" id="tocUpload">上傳目次</button>
     </div>
     <p class="notice" id="tocStatus" aria-live="polite"></p>
@@ -393,10 +394,10 @@ $books = $full ? list_books() : [];
 <div class="toast" id="toast" role="status" hidden></div>
 <div class="notice-pop" id="noticePop" role="alert" hidden><button class="notice-x" type="button" aria-label="關閉提示" title="關閉">×</button><div class="notice-body"></div></div>
 <script>window.BOOKS = <?= json_encode(array_values($books), JSON_UNESCAPED_UNICODE) ?>; window.SERVER_KEY = <?= GEMINI_API_KEY !== '' ? 'true' : 'false' ?>; window.SECTION_BOOKS = <?= json_encode(SECTION_TITLE_BOOKS, JSON_UNESCAPED_UNICODE) ?>; window.SECTION_SUBNUM = <?= json_encode(SECTION_SUBNUM_BOOKS, JSON_UNESCAPED_UNICODE) ?>; window.APP_TOC_ONLY = <?= $full ? 'false' : 'true' ?>;</script>
-<script src="app.js?v=32"></script>
+<script src="app.js?v=33"></script>
 <script src="pages.js?v=66"></script>
 <script src="tocqs.js?v=8"></script>
-<script src="toc.js?v=37"></script>
+<script src="toc.js?v=38"></script>
 <script src="fulltext.js?v=4"></script>
 <script src="dalib.js?v=2"></script>
 <script src="info.js?v=3"></script>

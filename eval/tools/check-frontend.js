@@ -14,7 +14,7 @@ function load(store) {
   if (a < 0 || b < a) throw new Error('app.js 找不到「const KEY_STORE」到「const parse =」這一段（檔案結構變了？請同步修改 eval/tools/check-frontend.js）');
   const calls = [];
   const ctx = {
-    URLSearchParams, Error, Promise,
+    URLSearchParams, FormData, Blob, Error, Promise,
     localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; }, removeItem: k => { delete store[k]; } },
     fetch: (ep, init) => { calls.push({ ep, body: init.body, keepalive: init.keepalive }); return Promise.resolve(ctx.reply || { ok: true, text: () => Promise.resolve('{}') }); },
   };
@@ -72,6 +72,15 @@ t('keepalive：離開頁面時的存檔才開，太大就關', async () => {
   await ctx.api('saveIndex.php', { a: 'x' }, { keepalive: true }); await ctx.api('saveIndex.php', { a: 'x' });
   await ctx.api('saveIndex.php', { a: 'x'.repeat(61000) }, { keepalive: true });
   assert.deepStrictEqual(calls.map(c => c.keepalive), [true, false, false]);
+});
+
+t('傳 FormData（附檔案）：照原樣送出，不轉成 URLSearchParams，也不開 keepalive', async () => {
+  const { ctx, calls } = load({ 'journal-gemini-key': KEY });
+  const fd = new FormData(); fd.append('action', 'upload'); fd.append('file', new Blob(['%PDF-']), 'a.pdf');
+  await ctx.api('uploadToc.php', fd, { keepalive: true });
+  assert.strictEqual(calls[0].body, fd);
+  assert.ok(!fd.has('api_key'));
+  assert.strictEqual(calls[0].keepalive, false);
 });
 
 (async () => {

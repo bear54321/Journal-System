@@ -4,6 +4,7 @@
 //   uploadToc.php?action=file&f=<檔名>    → 回傳檔案內容（預覽用）
 //   POST action=dryrun, f=<檔名>         → 試送：登入後台、用 ISSN（沒有就用刊名）找期刊、檢查重複，但不儲存
 //   POST action=upload, f=<檔名>         → 登入圖書館後台（lib.mh.sinica.edu.tw/libAdmin）並送出「新增目次」表單（JournalItem_save.action）
+//        加 cropped=1 與檔案欄位 file     → 附件改用畫面產生的裁切後檔案（PDF 或 JPEG），不用資料夾裡的原檔
 //   POST action=info|savemeta|attach     → 這個檔案的欄位資料、儲存欄位、加附件
 //   action=getdir | POST action=setdir dir=<完整路徑，空白＝預設 toc/>  → 讀取／設定資料來源資料夾
 // 後台沒有 API，這裡依瀏覽器送出的表單請求模擬；帳密在 config.local.php（TOC_SITE_USER、TOC_SITE_PASS），只留在伺服器。
@@ -28,6 +29,10 @@ function toc_files($dir, $TYPES) {
   uksort($found, 'strnatcasecmp');
   return $found;
 }
+
+// 送出的內容超過 php.ini 的 post_max_size 時，PHP 會把整個表單丟掉（$_POST 是空的），不擋的話會被當成 action=list
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && !$_POST && !$_FILES && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0)
+  out('送出的檔案太大，伺服器沒有收到（請調高 php.ini 的 post_max_size 與 upload_max_filesize，或取消勾選「上傳裁切後的檔案」改傳原檔）', 413);
 
 $action = (string)($_REQUEST['action'] ?? 'list');
 
@@ -259,6 +264,24 @@ if ($action !== 'upload' && $action !== 'dryrun') out('不支援的操作', 400)
 require_post();
 $dry = $action === 'dryrun';
 
+// 上傳裁切後的檔案（cropped=1）：畫面照預覽的裁切範圍產生（PDF 每頁裁好重新組成 PDF；圖檔是裁好的 JPEG），隨請求送來，
+// 用它取代資料夾裡的原檔當附件。原檔不動。試送只帶 cropped=1，不帶檔案。
+$useCropped = ($_POST['cropped'] ?? '') === '1';
+$upPath = $path; $upType = $files[$name]; $upName = $name;
+if ($useCropped && !$dry) {
+  $up = $_FILES['file'] ?? null;
+  if (!$up) out('沒有收到裁切後的檔案，請重新整理頁面後再試', 400);
+  if ($up['error'] === UPLOAD_ERR_INI_SIZE || $up['error'] === UPLOAD_ERR_FORM_SIZE) out('裁切後的檔案太大，伺服器沒有收到（請調高 php.ini 的 upload_max_filesize，或取消勾選「上傳裁切後的檔案」改傳原檔）', 413);
+  if ($up['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($up['tmp_name'])) out('裁切後的檔案上傳失敗，請再試一次', 400);
+  $head = (string)file_get_contents($up['tmp_name'], false, null, 0, 5);
+  if (strncmp($head, '%PDF-', 5) === 0) $upType = 'application/pdf';
+  elseif (strncmp($head, "\xFF\xD8\xFF", 3) === 0) $upType = 'image/jpeg';
+  else out('裁切後的檔案格式不對（只接受 PDF 或 JPEG）', 400);
+  $upPath = $up['tmp_name'];
+  $upName = $upType === 'application/pdf' ? $name : pathinfo($name, PATHINFO_FILENAME) . '.jpg';
+}
+$cropNote = $useCropped ? '（裁切後的檔案）' : '';
+
 if (TOC_SITE_USER === '' || TOC_SITE_PASS === '') out('尚未設定後台帳密（請在 config.local.php 設定 TOC_SITE_USER、TOC_SITE_PASS）', 400);
 require_curl();
 
@@ -327,13 +350,13 @@ try {
 
   $label =($jname !== '' ? "《{$jname}》" : '') . "journalId {$jid}・" . ($v('卷') !== '' ? '卷' . $v('卷') . ' ' : '') . '期' . $v('期') . '・' . $v('年') . '年' . $v('月') . (preg_match('/^[\d-]+$/', $v('月')) ? '月' : '');
   if ($dry) {
-    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => true, 'message' => '試送通過（未儲存）：將新增到 ' . $label . '，附件 ' . $name . $dupNote . $matchNote . ($olderYes ? '；上傳後會把 ' . $olderLabel . ' 的新到狀態改成 no' : '')];
+    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => true, 'message' => '試送通過（未儲存）：將新增到 ' . $label . '，附件 ' . $name . $cropNote . $dupNote . $matchNote . ($olderYes ? '；上傳後會把 ' . $olderLabel . ' 的新到狀態改成 no' : '')];
   } else {
     $data = [
       'rqDTO.status' => $v('狀態'), 'rqDTO.volume' => $v('卷'), 'rqDTO.period' => $v('期'), 'rqDTO.no' => $v('號'),
       'rqDTO.year' => $v('年'), 'rqDTO.month' => $v('月'), 'rqDTO.itemId' => '', 'rqDTO.actionType' => 'add',
       'rqDTO.journalId' => $jid, 'rqDTO.newStatus' => $v('新到狀態') === 'no' ? 'no' : 'yes',
-      'files' => new CURLFile($path, $files[$name], $name),
+      'files' => new CURLFile($upPath, $upType, $upName),
     ];
     [$body, $http] = site_call(TOC_SITE_BASE . 'JournalItem_save.action', $data, true);
     $j = json_decode($body, true);
@@ -360,7 +383,7 @@ try {
     }
     $prevNote = ($done ? '；已把 ' . implode('、', $done) . ' 的新到狀態改成 no' : '')
       . ($failed ? '；但 ' . implode('、', $failed) . ' 的新到狀態沒改成功，請到後台手動改成 no' : '');
-    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => false, 'itemId' => $itemId, 'message' => '已新增到 ' . $label . '（itemId ' . $itemId . '）' . $dupNote . $matchNote . $prevNote];
+    $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => false, 'itemId' => $itemId, 'message' => '已新增到 ' . $label . '（itemId ' . $itemId . '）' . ($useCropped ? '，附件為裁切後的檔案' : '') . $dupNote . $matchNote . $prevNote];
   }
 } catch (RuntimeException $e) {
   $result = ['time' => date('Y-m-d H:i:s'), 'ok' => false, 'dry' => $dry, 'message' => $e->getMessage()];

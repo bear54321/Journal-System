@@ -23,10 +23,12 @@ const encLen = data => new URLSearchParams(data).toString().length;
 // data 可以是物件，也可以是 URLSearchParams（同名欄位要重複送，例如 images[]）
 const GEMINI_ENDPOINTS = ['analyze.php', 'analyzeToc.php', 'lookupJournal.php'];
 const api = (ep, data, opts) => {
-  const body = new URLSearchParams(data);
+  // 傳 FormData（要附檔案，例如上傳裁切後的目次檔）就照原樣送出（multipart），其他一律轉成 URLSearchParams
+  const isForm = typeof FormData !== 'undefined' && data instanceof FormData;
+  const body = isForm ? data : new URLSearchParams(data);
   // 呼叫端已經指定 api_key（例如「測試金鑰」）就不覆蓋；用本機 OCR（engine=local）不會用到 Gemini，不把金鑰送出去
   if (GEMINI_ENDPOINTS.includes(ep) && !body.has('api_key') && body.get('engine') !== 'local') { const k = getUserKey(); if (k) body.append('api_key', k); }
-  const keepalive = !!(opts && opts.keepalive) && body.toString().length < 60000;
+  const keepalive = !isForm && !!(opts && opts.keepalive) && body.toString().length < 60000;
   return fetch(ep, { method: 'POST', body, keepalive })
     .then(r => r.text().then(t => { if (!r.ok) throw new Error(t || r.status); noteModel(ep, t); return t; }));
 };

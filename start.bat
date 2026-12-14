@@ -29,6 +29,9 @@ if exist "%USERPROFILE%\.ssh\id_ed25519_chandra_leo" (
   echo [Note] Chandra key file not found - OCR is off. Run ocr\setup-chandra-auto.bat once, or start ocr\start-chandra-tunnel.bat by hand.
 )
 
+rem Allow large uploads (cropped TOC PDF built in the browser is sent to uploadToc.php; PHP default is only 2M)
+set OPTS=%OPTS% -d upload_max_filesize=100M -d post_max_size=110M
+
 echo Journal system: http://localhost:8080/index.php
 echo Close this window to stop the server.
 start "" http://localhost:8080/index.php

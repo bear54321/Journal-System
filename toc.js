@@ -310,12 +310,34 @@ function cropCanvas(src, b) { // src：canvas 或已載入的 Image；b：{x,y,w
   return out;
 }
 function autoCrop(cv) { const b = autoBox(cv); return b ? cropCanvas(cv, b) : cv; }
+const canvasJpeg = cv => new Promise((ok, no) => cv.toBlob(b => (b ? ok(b) : no(new Error('影像轉檔失敗'))), 'image/jpeg', 0.92));
+// 把裁好的各頁 JPEG 包成 PDF（每頁一張影像，頁面大小 pw×ph 點）。上傳裁切後的 PDF 目次用，不需要另外載入程式庫。
+// list：[{ jpg: Uint8Array, w, h（像素）, pw, ph（點） }]
+function tocMakePdf(list) {
+  const enc = new TextEncoder(), parts = [], offs = [];
+  let len = 0;
+  const put = x => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
+  const obj = (n, body) => { offs[n] = len; put(n + ' 0 obj\n'); body(); put('\nendobj\n'); };
+  put('%PDF-1.4\n%âãÏÓ\n'); // 第二行放非 ASCII 字元，標示這是二進位檔
+  obj(1, () => put('<< /Type /Catalog /Pages 2 0 R >>'));
+  obj(2, () => put(`<< /Type /Pages /Kids [${list.map((_, i) => 3 + i * 3 + ' 0 R').join(' ')}] /Count ${list.length} >>`));
+  list.forEach((p, i) => {
+    const o = 3 + i * 3, w = p.pw.toFixed(2), h = p.ph.toFixed(2), cs = `q ${w} 0 0 ${h} 0 0 cm /Im0 Do Q`;
+    obj(o, () => put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Im0 ${o + 2} 0 R >> >> /Contents ${o + 1} 0 R >>`));
+    obj(o + 1, () => put(`<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`));
+    obj(o + 2, () => { put(`<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpg.length} >>\nstream\n`); put(p.jpg); put('\nendstream'); });
+  });
+  const total = 3 + list.length * 3, xref = len;
+  put(`xref\n0 ${total}\n0000000000 65535 f \n` + offs.slice(1).map(x => String(x).padStart(10, '0') + ' 00000 n \n').join(''));
+  put(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts, { type: 'application/pdf' });
+}
 /* ---------- 手動裁切的記憶：以「佔整頁的比例」存在瀏覽器，下次開同一份檔案同一頁會直接套用 ---------- */
 const crKey = (name, i) => 'tocCrop:' + name + ':' + i;
 function crLoad(name, i) { try { const v = JSON.parse(localStorage.getItem(crKey(name, i)) || 'null'); return v && v.w > 0 && v.h > 0 ? v : null; } catch (e) { return null; } }
 function crSave(name, i, v) { try { if (v) localStorage.setItem(crKey(name, i), JSON.stringify(v)); else localStorage.removeItem(crKey(name, i)); } catch (e) {} }
 function tvMount(f) {
-  TV.images = null;
+  TV.images = null; TV.cropped = null;
   if (tvObs) { tvObs.disconnect(); tvObs = null; }
   const box = $('tocTable'), vw = make('div', 'pv-viewer toc-viewer'), img = make('img'), tag = make('span', 'pv-tag'), zoom = make('div', 'pv-zoom');
   img.alt = f.name; img.draggable = false;
@@ -482,7 +504,7 @@ function tvMount(f) {
     const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
     await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
     const p = pages[i], sv = crLoad(f.name, i); // 有手動裁切過的就用記住的範圍，否則自動偵測
-    p.full = cv.toDataURL('image/jpeg', 0.92); p.W = cv.width; p.H = cv.height;
+    p.full = cv.toDataURL('image/jpeg', 0.92); p.W = cv.width; p.H = cv.height; p.sc = sc; // sc：每一 PDF 點是幾個像素（組回 PDF 時用來還原頁面大小）
     p.manual = !!sv; p.box = sv ? { x: sv.x * cv.width, y: sv.y * cv.height, w: sv.w * cv.width, h: sv.h * cv.height } : autoBox(cv);
     p.url = p.box ? cropCanvas(cv, p.box).toDataURL('image/jpeg', 0.92) : p.full;
   }
@@ -499,6 +521,26 @@ function tvMount(f) {
       if (onPage) onPage(i + 1, n);
     }
     return out;
+  };
+  // 上傳到後台用：照預覽的裁切（自動裁邊、手動裁切、OCR 裁掉的鄰頁殘影）產生裁好的檔案。
+  // PDF → 每頁裁好後重新組成 PDF；圖檔 → 裁好的 JPEG。沒有任何一頁被裁切就回 null（上傳原檔，不必重新壓縮）。
+  TV.cropped = async () => {
+    if (cropping) throw new Error('請先按「套用裁切」或「取消」，再上傳');
+    if (!pages.length) throw new Error('影像還沒載入完成，請稍候再試');
+    for (let i = 0; i < pages.length; i++) await ensure(i);
+    if (!pages.some(p => p.box)) return null;
+    const stem = f.name.replace(/\.[^.]+$/, '');
+    if (f.type !== 'application/pdf') {
+      const p = pages[0], im = await loadImg(p.full || p.url);
+      return { blob: await canvasJpeg(cropCanvas(im, p.box)), name: stem + '.jpg' };
+    }
+    const list = [];
+    for (const p of pages) {
+      const im = await loadImg(p.full || p.url), b = p.box || { x: 0, y: 0, w: im.naturalWidth, h: im.naturalHeight };
+      const cv = cropCanvas(im, b), k = p.sc || 1;
+      list.push({ jpg: new Uint8Array(await (await canvasJpeg(cv)).arrayBuffer()), w: cv.width, h: cv.height, pw: cv.width / k, ph: cv.height / k });
+    }
+    return { blob: tocMakePdf(list), name: f.name };
   };
   // 「本機 OCR 分析+裁切」：cut = {x0,x1} 是「目前裁好的圖」裡要保留的橫向比例，疊加到原本的裁切框上（不寫進瀏覽器記憶，重新開檔就回到自動裁切）
   TV.applyStrip = async (i, cut) => {
@@ -640,8 +682,15 @@ async function tocSend(action, btn, label) {
   try {
     if (!$('tmIssn').value.trim() && $('tmName').value.trim()) await tocFindIssn(); // 順便把查到的 ISSN 填進欄位；查不到也不擋，伺服器會直接用刊名找期刊
     await tocSave(); // 先把畫面上的欄位存起來，送出的就是畫面上看到的
-    const data = { action, f: TOC.cur };
-    if ($('tocAllowDup').checked) data.allowdup = '1'; // 略過「後台已有這一期」的檢查
+    const data = new FormData(); data.append('action', action); data.append('f', TOC.cur);
+    if ($('tocAllowDup').checked) data.append('allowdup', '1'); // 略過「後台已有這一期」的檢查
+    // 上傳裁切後的檔案：照預覽的裁切範圍產生；試送只告訴伺服器「會用裁切後的檔」，不必真的傳檔
+    if ($('tocCropped').checked && TV.cropped) {
+      btn.textContent = '產生裁切後的檔案…';
+      const c = await TV.cropped();
+      if (c) { data.append('cropped', '1'); if (action === 'upload') data.append('file', c.blob, c.name); }
+      btn.textContent = '處理中…';
+    }
     const r = parse(await api('uploadToc.php', data), {});
     $('tocStatus').textContent = tocStatusText(r);
     toast(r.message || (r.ok ? '完成' : '失敗'));
