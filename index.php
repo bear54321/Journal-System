@@ -45,7 +45,7 @@ $dev = $full ? '' : ' sb-dev'; // 只開放期刊目次時，其他功能仍顯�
     </nav>
     <div class="sb-spacer"></div>
     <div class="sb-card">
-      <label class="sb-full">資料 <select id="issueSelect"></select></label>
+      <label>資料 <select id="issueSelect"></select></label><!-- 期刊目次也用這個選單選檔案，只開放期刊目次時不能藏 -->
       <label class="sb-full">資料類型 <select id="dataType" title="不同資料類型會套用不同的 AI 辨識規則"><option>一般類型</option><option>期刊</option><option>線裝書</option><option>公報</option><option>報紙</option></select></label>
       <div class="sb-tocdir sb-imgdir" id="imgDirBox"><!-- 逐頁核對、篇目目錄、全文分析：「資料」選單只列這個資料夾裡的期 -->
         <label for="imgDirInput">資料來源資料夾</label>
