@@ -206,12 +206,6 @@ def analyze_bytes(data, thread, first=False):
     items = run_engine(img, vertical=thread)
     res = analyze_local.analyze(items, w, h, thread, first)
     res = build_candidates(img, items, res)
-    if thread and not res.get("printed_page"):
-        # 線裝書：版心上的葉次很小，一般文字偵測常漏掉，另外用版面位置去找
-        try:
-            res["printed_page"] = analyze_local.leaf_number(img, items, lambda c: [i["text"] for i in run_engine(c, use_det=False, use_cls=False, use_rec=True)])
-        except Exception:  # noqa: BLE001
-            pass
     return res
 
 
