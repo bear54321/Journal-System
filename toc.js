@@ -630,8 +630,8 @@ function tocMeta() {
   meta['新到狀態'] = $('tmNewYes').checked ? 'yes' : $('tmNewNo').checked ? 'no' : '';
   return meta;
 }
-// 儲存欄位；伺服器會依「刊名-年月-第O期」把 toc/ 裡的檔案改名，這裡同步更新畫面。回傳 {renamed, note}
-// 必填：刊名、年（四位數）、月（1～12，或季節等文字）、期。回傳錯誤訊息（空字串＝通過），並把缺的欄位標紅、游標移到第一個
+// 儲存欄位；伺服器會依「刊名-年月-第O期」（沒填期就是「刊名-年月」）把 toc/ 裡的檔案改名，這裡同步更新畫面。回傳 {renamed, note}
+// 必填：刊名、年（四位數）、月（1～12，或季節等文字）；期可以不填。回傳錯誤訊息（空字串＝通過），並把缺的欄位標紅、游標移到第一個
 const TOC_REQUIRED = [
   ['tmName', '刊名', v => v !== ''],
   ['tmYear', '年', v => /^\d{4}$/.test(v)],
@@ -639,8 +639,7 @@ const TOC_REQUIRED = [
     const s = toHalfWidth(v).replace(/月$/, ''), m = s.match(/^(\d{1,2})(?:-(\d{1,2}))?$/);
     if (!/^[\d\s~～－–—-]*$/.test(s)) return true;
     return !!m && +m[1] >= 1 && +m[1] <= 12 && (m[2] === undefined || (+m[2] >= +m[1] && +m[2] <= 12));
-  }],
-  ['tmIssue', '期', v => v !== '']
+  }]
 ];
 const TOC_REQUIRED_HINT = { 年: '年（須為四位數字，如 2026）', 月: '月（數字須為 1～12，合刊可填 4-6；也可填春、Spring 等文字）' };
 function tocValidate() {

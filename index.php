@@ -158,7 +158,7 @@ $dev = $full ? '' : ' sb-dev'; // 只開放期刊目次時，其他功能仍顯�
           <label for="tmStatus">狀態：</label>
           <select id="tmStatus"><option value="">- 請選擇 -</option><?php foreach (TOC_STATUS_OPTIONS as $val => $lab) echo '<option value="' . htmlspecialchars((string)$val) . '">' . htmlspecialchars((string)$lab) . '</option>'; ?></select>
           <label for="tmVol">卷：</label><input type="text" id="tmVol">
-          <label for="tmIssue" class="req">期：</label><input type="text" id="tmIssue" placeholder="必填欄位">
+          <label for="tmIssue">期：</label><input type="text" id="tmIssue" placeholder="非必填欄位">
           <label for="tmNo">號：</label><input type="text" id="tmNo">
           <label for="tmYear" class="req">年：</label><input type="text" id="tmYear" placeholder="必填欄位（四位數）">
           <label for="tmMonth" class="req">月：</label><input type="text" id="tmMonth" maxlength="30" placeholder="必填欄位（1～12、4-6、春、Spring）">
@@ -394,7 +394,7 @@ $dev = $full ? '' : ' sb-dev'; // 只開放期刊目次時，其他功能仍顯�
 <script src="app.js?v=33"></script>
 <script src="pages.js?v=67"></script>
 <script src="tocqs.js?v=8"></script>
-<script src="toc.js?v=38"></script>
+<script src="toc.js?v=39"></script>
 <script src="fulltext.js?v=4"></script>
 <script src="dalib.js?v=2"></script>
 <script src="info.js?v=3"></script>

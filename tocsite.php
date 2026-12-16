@@ -27,15 +27,32 @@ function site_call($url, $post = null, $ajax = false) {
 }
 // 新到狀態交接用：後台目次 $x 是否比 $mine 舊（兩者都是 ['year','month','volume','period']，後台列表欄位名）。
 // 依序比 年 → 月 → 卷 → 期：期數每卷重新從 1 起算，不能排在月、卷之前（2026年12月第1期 比 卷43 2026年6月第4期 新）。
-// 月、卷有一邊讀不出數字（「春」、沒填卷）就略過那一項；完全相同不算舊。案例在 eval/sample/toc_order_cases.json。
+// 月、卷、期有一邊讀不出數字（「春」、沒填卷或期）就略過那一項；完全相同不算舊。案例在 eval/sample/toc_order_cases.json。
 function toc_issue_older(array $x, array $mine) {
   $num = function ($s) { return (int)preg_replace('/\D.*$/', '', to_halfwidth_digits(trim((string)$s))); }; // 「4-6」取 4
   foreach (['year', 'month', 'volume', 'period'] as $k) {
     $a = $num($x[$k] ?? ''); $b = $num($mine[$k] ?? '');
-    if (($k === 'month' || $k === 'volume') && ($a === 0 || $b === 0)) continue;
+    if ($k !== 'year' && ($a === 0 || $b === 0)) continue;
     if ($a !== $b) return $a < $b;
   }
   return false;
+}
+
+// 重複判斷用：後台目次 $x 和 $mine 是不是同一期。同年、同卷、同期（原字串相同）就算；
+// 期沒填時單靠年、卷會把同一年的每個月都當成重複，所以再比月和號。案例在 eval/sample/toc_order_cases.json 的 same。
+function toc_issue_same(array $x, array $mine) {
+  $s = function ($r, $k) { return trim((string)($r[$k] ?? '')); };
+  foreach (['year', 'volume', 'period'] as $k) if ($s($x, $k) !== $s($mine, $k)) return false;
+  if ($s($mine, 'period') !== '') return true;
+  $month = function ($r) use ($s) { return preg_replace('/^0+(?=\d)|月$/u', '', to_halfwidth_digits($s($r, 'month'))); }; // 06、6月 → 6
+  return $month($x) === $month($mine) && $s($x, 'no') === $s($mine, 'no');
+}
+
+// 訊息裡稱呼後台一筆目次：「2026年第3期」；沒有期的用月（「2026年6月」「2026年春」）
+function toc_issue_label(array $x) {
+  $y = trim((string)($x['year'] ?? '')); $p = trim((string)($x['period'] ?? '')); $m = trim((string)($x['month'] ?? ''));
+  if ($p !== '') return "{$y}年第{$p}期";
+  return $y . '年' . $m . (preg_match('/^[\d-]+$/', $m) ? '月' : '');
 }
 
 // 登入失敗後 30 分鐘內不再自動登入（批次辨識一次幾十筆，帳密有問題時會很快把帳號鎖住）。

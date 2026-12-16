@@ -227,7 +227,7 @@ if ($action === 'savemeta') {
   $now = date('Y-m-d H:i:s');
   if (empty($m['建立時間'])) { $m['建立者'] = $who; $m['建立時間'] = $now; }
   unset($m['更新者'], $m['更新時間']); // 這個系統只「新增」目次到後台，不會更新後台的資料，所以更新者／更新時間一律留空
-  // 儲存後把 toc/ 裡的檔名改成「刊名-年月-第O期」（如 齊魯學刊-202605-第3期.pdf）；刊名、年、月、期沒填齊就不改
+  // 儲存後把 toc/ 裡的檔名改成「刊名-年月-第O期」（如 齊魯學刊-202605-第3期.pdf）；沒填期就是「刊名-年月」
   $newName = $name; $note = '';
   $jn0 = (string)($m['刊名'] ?? '');
   // 中文刊名去掉所有空白；英文刊名保留單字間的空白（壓成一個），檔名才讀得懂
@@ -244,15 +244,14 @@ if ($action === 'savemeta') {
     : $month !== '';
   // 檔名裡的月：數字補成兩位；文字去掉檔名不能用的符號和空白，「/」改成「-」（Spring/Summer → Spring-Summer）
   $fileMonth = $isNum ? sprintf('%02d', (int)($mm[1] ?? 0)) : preg_replace('/[\\\\:*?"<>|\s]+/u', '', str_replace('/', '-', $month));
-  // 刊名、年（四位）、月、期為必填；畫面上已先檢查，這裡再擋一次
-  if ($jn === '' || !preg_match('/^\d{4}$/', $yy) || !$okMonth || $pp === '') out('刊名、年（四位數）、月（數字須為 1～12，合刊可填 4-6；也可填春、Spring 等文字）、期為必填欄位，請填齊後再儲存', 400);
-  if ($jn !== '' && preg_match('/^\d{4}$/', $yy) && $okMonth && $pp !== '') {
-    $cand = sprintf('%s-%s%s-第%s期.%s', mb_substr($jn, 0, 80), $yy, $fileMonth, preg_replace('/[\\\\\/:*?"<>|\s]+/u', '', $pp), strtolower(pathinfo($name, PATHINFO_EXTENSION)));
-    if ($cand !== $name) {
-      if (strcasecmp($cand, $name) !== 0 && file_exists($dir . DIRECTORY_SEPARATOR . $cand)) $note = '已有同名檔案「' . $cand . '」，這個檔案沒有改名';
-      else $newName = $cand;
-    }
-  } else $note = '刊名、年、月、期填齊後，儲存時會把檔名改成「刊名-年月-第O期」';
+  // 刊名、年（四位）、月為必填（期可以不填）；畫面上已先檢查，這裡再擋一次
+  if ($jn === '' || !preg_match('/^\d{4}$/', $yy) || !$okMonth) out('刊名、年（四位數）、月（數字須為 1～12，合刊可填 4-6；也可填春、Spring 等文字）為必填欄位，請填齊後再儲存', 400);
+  $filePeriod = preg_replace('/[\\\\\/:*?"<>|\s]+/u', '', $pp);
+  $cand = sprintf('%s-%s%s%s.%s', mb_substr($jn, 0, 80), $yy, $fileMonth, $filePeriod !== '' ? "-第{$filePeriod}期" : '', strtolower(pathinfo($name, PATHINFO_EXTENSION)));
+  if ($cand !== $name) {
+    if (strcasecmp($cand, $name) !== 0 && file_exists($dir . DIRECTORY_SEPARATOR . $cand)) $note = '已有同名檔案「' . $cand . '」，這個檔案沒有改名';
+    else $newName = $cand;
+  }
   with_lock($dir, function () use ($dir, $metaPath, $logPath, $name, &$newName, &$note, $m) {
     if ($newName !== $name && !@rename($dir . DIRECTORY_SEPARATOR . $name, $dir . DIRECTORY_SEPARATOR . $newName)) { $note = '檔案改名失敗（可能正被其他程式開啟）'; $newName = $name; }
     $a = read_json_file($metaPath, []); unset($a[$name]); $a[$newName] = $m; write_json_file($metaPath, $a);
@@ -292,7 +291,7 @@ $m = $allMeta[$name] ?? [];
 $v = function ($k) use ($m) { return trim((string)($m[$k] ?? '')); };
 $result = null;
 try {
-  foreach (['期', '年', '月'] as $need) if ($v($need) === '') throw new RuntimeException("請先填寫並儲存「{$need}」");
+  foreach (['年', '月'] as $need) if ($v($need) === '') throw new RuntimeException("請先填寫並儲存「{$need}」");
   if ($v('ISSN') === '' && $v('刊名') === '') throw new RuntimeException('請先填寫「刊名」或「ISSN」（後台靠它找出是哪一本期刊）');
   site_login();
   $matchNote = ''; // 刊名改用「最佳比對」時的說明，會附在試送／上傳的結果訊息後面
@@ -331,7 +330,8 @@ try {
 
   $dupId = null;
   $items = site_rows('JournalItem_data.action', 'itemId', ['rqDTO.status' => '', 'rqDTO.volume' => '', 'rqDTO.period' => '', 'rqDTO.year' => $v('年'), 'rqDTO.journalId' => $jid]);
-  foreach ($items as $x) if (trim((string)($x['volume'] ?? '')) === $v('卷') && trim((string)($x['period'] ?? '')) === $v('期') && trim((string)($x['year'] ?? '')) === $v('年')) { $dupId = $x['itemId']; break; }
+  $mine = ['year' => $v('年'), 'month' => $v('月'), 'volume' => $v('卷'), 'period' => $v('期'), 'no' => $v('號')];
+  foreach ($items as $x) if (toc_issue_same($x, $mine)) { $dupId = $x['itemId']; break; }
   $allowDup = ($_POST['allowdup'] ?? '') === '1'; // 前端勾了「允許重複」才略過重複檢查
   if ($dupId && !$allowDup) throw new RuntimeException("後台已有這一期（itemId {$dupId}），不重複新增（若確定要再新增一筆，請勾選「允許重複」）");
   $dupNote = $dupId ? "（注意：後台已有同一期 itemId {$dupId}，已勾選允許重複）" : '';
@@ -341,13 +341,12 @@ try {
   $newYes = $v('新到狀態') !== 'no';
   $olderYes = [];
   if ($newYes) {
-    $mine = ['year' => $v('年'), 'month' => $v('月'), 'volume' => $v('卷'), 'period' => $v('期')];
     foreach (site_rows('JournalItem_data.action', 'itemId', ['rqDTO.status' => '', 'rqDTO.volume' => '', 'rqDTO.period' => '', 'rqDTO.year' => '', 'rqDTO.journalId' => $jid]) as $x)
       if (($x['newStatus'] ?? '') === 'yes' && toc_issue_older($x, $mine)) $olderYes[] = $x;
   }
-  $olderLabel = implode('、', array_map(function ($x) { return trim((string)$x['year']) . '年第' . trim((string)$x['period']) . '期'; }, $olderYes));
+  $olderLabel = implode('、', array_map('toc_issue_label', $olderYes));
 
-  $label =($jname !== '' ? "《{$jname}》" : '') . "journalId {$jid}・" . ($v('卷') !== '' ? '卷' . $v('卷') . ' ' : '') . '期' . $v('期') . '・' . $v('年') . '年' . $v('月') . (preg_match('/^[\d-]+$/', $v('月')) ? '月' : '');
+  $label =($jname !== '' ? "《{$jname}》" : '') . "journalId {$jid}・" . ($v('卷') !== '' ? '卷' . $v('卷') . ' ' : '') . ($v('期') !== '' ? '期' . $v('期') : '（沒有期）') . '・' . $v('年') . '年' . $v('月') . (preg_match('/^[\d-]+$/', $v('月')) ? '月' : '');
   if ($dry) {
     $result = ['time' => date('Y-m-d H:i:s'), 'ok' => true, 'dry' => true, 'message' => '試送通過（未儲存）：將新增到 ' . $label . '，附件 ' . $name . $cropNote . $dupNote . $matchNote . ($olderYes ? '；上傳後會把 ' . $olderLabel . ' 的新到狀態改成 no' : '')];
   } else {
@@ -364,7 +363,7 @@ try {
     // 前一期的新到狀態改 no：照後台「編輯目次」的表單送（先讀回原本欄位，只改 newStatus；不帶檔案，原附件保留）
     $done = []; $failed = [];
     foreach ($olderYes as $x) {
-      $lab = trim((string)$x['year']) . '年第' . trim((string)$x['period']) . '期';
+      $lab = toc_issue_label($x);
       try {
         [$b] = site_call(TOC_SITE_BASE . 'JournalItem_findJournalItem.action', http_build_query(['rqDTO.itemId' => $x['itemId']]), true);
         $o = json_decode($b, true)['result'] ?? null;
