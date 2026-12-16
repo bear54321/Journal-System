@@ -336,6 +336,14 @@ function tocMakePdf(list) {
 const crKey = (name, i) => 'tocCrop:' + name + ':' + i;
 function crLoad(name, i) { try { const v = JSON.parse(localStorage.getItem(crKey(name, i)) || 'null'); return v && v.w > 0 && v.h > 0 ? v : null; } catch (e) { return null; } }
 function crSave(name, i, v) { try { if (v) localStorage.setItem(crKey(name, i), JSON.stringify(v)); else localStorage.removeItem(crKey(name, i)); } catch (e) {} }
+// 儲存後檔案改名：記住的裁切範圍跟著搬到新檔名，不然上傳時會退回自動偵測的範圍
+function crRename(from, to) {
+  try {
+    const a = crKey(from, ''), b = crKey(to, ''), keys = Object.keys(localStorage);
+    keys.filter(k => k.startsWith(b)).forEach(k => localStorage.removeItem(k));
+    keys.filter(k => k.startsWith(a)).forEach(k => { localStorage.setItem(b + k.slice(a.length), localStorage.getItem(k)); localStorage.removeItem(k); });
+  } catch (e) {}
+}
 function tvMount(f) {
   TV.images = null; TV.cropped = null;
   if (tvObs) { tvObs.disconnect(); tvObs = null; }
@@ -630,8 +638,8 @@ function tocMeta() {
   meta['新到狀態'] = $('tmNewYes').checked ? 'yes' : $('tmNewNo').checked ? 'no' : '';
   return meta;
 }
-// 儲存欄位；伺服器會依「刊名-年月-第O期」（沒填期就是「刊名-年月」）把 toc/ 裡的檔案改名，這裡同步更新畫面。回傳 {renamed, note}
-// 必填：刊名、年（四位數）、月（1～12，或季節等文字）；期可以不填。回傳錯誤訊息（空字串＝通過），並把缺的欄位標紅、游標移到第一個
+// 儲存欄位；伺服器會依「刊名-年月-第x卷第x期第x號」（沒填的省略）把 toc/ 裡的檔案改名，這裡同步更新畫面。回傳 {renamed, note}
+// 必填：刊名、年（四位數）、月（1～12，或季節等文字）；卷、期、號可以不填。回傳錯誤訊息（空字串＝通過），並把缺的欄位標紅、游標移到第一個
 const TOC_REQUIRED = [
   ['tmName', '刊名', v => v !== ''],
   ['tmYear', '年', v => /^\d{4}$/.test(v)],
@@ -661,6 +669,7 @@ async function tocSave() {
   const r = parse(await api('uploadToc.php', { action: 'savemeta', f: old, meta: JSON.stringify(tocMeta()) }), {});
   let renamed = false;
   if (r._name && r._name !== old && f) { // 同一個 f 物件改名，檢視器（已載入的頁面）不用重新載入
+    crRename(old, r._name);
     f.name = r._name; TOC.cur = r._name; renamed = true;
     tocFillSelect(); $('tocInfo').textContent = r._name;
     const tag = document.querySelector('.toc-viewer .pv-tag'); if (tag) tag.textContent = tag.textContent.split(old).join(r._name);

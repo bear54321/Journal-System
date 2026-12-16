@@ -44,3 +44,6 @@ excel/
 
 # Python 快取
 __pycache__/
+# Chandra SSH 隧道腳本：內含 GPU 主機位址與帳號，只留在本機（從舊版資料夾或管理者處取得）
+ocr/start-chandra-tunnel.bat
+ocr/setup-chandra-auto.bat

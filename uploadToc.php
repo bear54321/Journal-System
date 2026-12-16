@@ -227,12 +227,12 @@ if ($action === 'savemeta') {
   $now = date('Y-m-d H:i:s');
   if (empty($m['建立時間'])) { $m['建立者'] = $who; $m['建立時間'] = $now; }
   unset($m['更新者'], $m['更新時間']); // 這個系統只「新增」目次到後台，不會更新後台的資料，所以更新者／更新時間一律留空
-  // 儲存後把 toc/ 裡的檔名改成「刊名-年月-第O期」（如 齊魯學刊-202605-第3期.pdf）；沒填期就是「刊名-年月」
+  // 儲存後把 toc/ 裡的檔名改成「刊名-年月-第x卷第x期第x號」（如 學術研究-202608-第1卷第8期第2號.pdf）；卷、期、號沒填的就省略，都沒填就是「刊名-年月」
   $newName = $name; $note = '';
   $jn0 = (string)($m['刊名'] ?? '');
   // 中文刊名去掉所有空白；英文刊名保留單字間的空白（壓成一個），檔名才讀得懂
   $jn = trim(preg_replace('/[《》「」\\\\\/:*?"<>|]+/u', '', preg_replace('/\s+/u', preg_match('/\p{Han}/u', $jn0) ? '' : ' ', $jn0)));
-  $yy = (string)($m['年'] ?? ''); $pp = (string)($m['期'] ?? '');
+  $yy = (string)($m['年'] ?? '');
   // 月：單一月份 1～12、合刊範圍「4-6」（檔名用範圍的第一個月），或季節等文字（春、Spring；檔名照寫）
   $month = mb_substr(to_halfwidth_digits((string)($m['月'] ?? '')), 0, 30);
   $month = preg_replace('/^(\d{1,2}(?:-\d{1,2})?)月$/u', '$1', $month); // 「6月」存成「6」
@@ -244,10 +244,14 @@ if ($action === 'savemeta') {
     : $month !== '';
   // 檔名裡的月：數字補成兩位；文字去掉檔名不能用的符號和空白，「/」改成「-」（Spring/Summer → Spring-Summer）
   $fileMonth = $isNum ? sprintf('%02d', (int)($mm[1] ?? 0)) : preg_replace('/[\\\\:*?"<>|\s]+/u', '', str_replace('/', '-', $month));
-  // 刊名、年（四位）、月為必填（期可以不填）；畫面上已先檢查，這裡再擋一次
+  // 刊名、年（四位）、月為必填（卷、期、號可以不填）；畫面上已先檢查，這裡再擋一次
   if ($jn === '' || !preg_match('/^\d{4}$/', $yy) || !$okMonth) out('刊名、年（四位數）、月（數字須為 1～12，合刊可填 4-6；也可填春、Spring 等文字）為必填欄位，請填齊後再儲存', 400);
-  $filePeriod = preg_replace('/[\\\\\/:*?"<>|\s]+/u', '', $pp);
-  $cand = sprintf('%s-%s%s%s.%s', mb_substr($jn, 0, 80), $yy, $fileMonth, $filePeriod !== '' ? "-第{$filePeriod}期" : '', strtolower(pathinfo($name, PATHINFO_EXTENSION)));
+  $fileIssue = '';
+  foreach (['卷', '期', '號'] as $k) {
+    $x = preg_replace('/[\\\\\/:*?"<>|\s]+/u', '', str_replace('/', '-', (string)($m[$k] ?? ''))); // 合刊「7/8」寫成「7-8」
+    if ($x !== '') $fileIssue .= "第{$x}{$k}";
+  }
+  $cand = sprintf('%s-%s%s%s.%s', mb_substr($jn, 0, 80), $yy, $fileMonth, $fileIssue !== '' ? '-' . $fileIssue : '', strtolower(pathinfo($name, PATHINFO_EXTENSION)));
   if ($cand !== $name) {
     if (strcasecmp($cand, $name) !== 0 && file_exists($dir . DIRECTORY_SEPARATOR . $cand)) $note = '已有同名檔案「' . $cand . '」，這個檔案沒有改名';
     else $newName = $cand;

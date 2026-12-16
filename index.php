@@ -394,7 +394,7 @@ $dev = $full ? '' : ' sb-dev'; // 只開放期刊目次時，其他功能仍顯�
 <script src="app.js?v=33"></script>
 <script src="pages.js?v=67"></script>
 <script src="tocqs.js?v=8"></script>
-<script src="toc.js?v=39"></script>
+<script src="toc.js?v=40"></script>
 <script src="fulltext.js?v=4"></script>
 <script src="dalib.js?v=2"></script>
 <script src="info.js?v=3"></script>
